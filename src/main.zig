@@ -6,7 +6,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-const version = "1.2.0";
+const version = "1.3.0";
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 
@@ -33,6 +33,47 @@ fn readFile(io: std.Io, alloc: std.mem.Allocator, path: []const u8) ?[]u8 {
 fn readLine(io: std.Io, alloc: std.mem.Allocator, path: []const u8) ?[]const u8 {
     const data = readFile(io, alloc, path) orelse return null;
     return std.mem.trimEnd(u8, data, " \t\r\n");
+}
+
+fn readLineFmt(io: std.Io, alloc: std.mem.Allocator, comptime fmt: []const u8, args: anytype) ?[]const u8 {
+    const path = std.fmt.allocPrint(alloc, fmt, args) catch return null;
+    return readLine(io, alloc, path);
+}
+
+/// Resolve a symlink, returning an allocated copy. Used for /sbin/init,
+/// /etc/localtime and GPU driver links.
+fn readLinkAlloc(io: std.Io, alloc: std.mem.Allocator, path: []const u8) ?[]const u8 {
+    var buf: [4096]u8 = undefined;
+    const n = std.Io.Dir.readLinkAbsolute(io, path, &buf) catch return null;
+    return alloc.dupe(u8, buf[0..n]) catch null;
+}
+
+fn isDir(io: std.Io, path: []const u8) bool {
+    var dir = std.Io.Dir.openDirAbsolute(io, path, .{}) catch return false;
+    dir.close(io);
+    return true;
+}
+
+fn countSubdirs(io: std.Io, path: []const u8) ?u64 {
+    var dir = std.Io.Dir.openDirAbsolute(io, path, .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    var count: u64 = 0;
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (entry.kind == .directory) count += 1;
+    }
+    return count;
+}
+
+fn countFilesEnding(io: std.Io, path: []const u8, suffix: []const u8) ?u64 {
+    var dir = std.Io.Dir.openDirAbsolute(io, path, .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    var count: u64 = 0;
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (entry.kind == .file and std.mem.endsWith(u8, entry.name, suffix)) count += 1;
+    }
+    return count;
 }
 
 fn findField(data: []const u8, comptime key: []const u8) ?[]const u8 {
@@ -83,6 +124,11 @@ fn formatUptime(buf: []u8, secs: u64) []const u8 {
     return "<1m";
 }
 
+fn formatGhz(buf: []u8, khz: u64) []const u8 {
+    const hundredths = khz / 10_000;
+    return std.fmt.bufPrint(buf, "{d}.{d:0>2}", .{ hundredths / 100, hundredths % 100 }) catch "?";
+}
+
 // ── Output ───────────────────────────────────────────────────────────────────
 
 const Palette = struct {
@@ -113,7 +159,7 @@ const Line = struct {
 };
 
 const Report = struct {
-    lines: [24]Line = undefined,
+    lines: [32]Line = undefined,
     len: usize = 0,
 
     fn add(self: *Report, key: []const u8, value: []const u8) void {
@@ -234,26 +280,60 @@ fn readOsInfo(io: std.Io, alloc: std.mem.Allocator) OsInfo {
 const CpuInfo = struct {
     model: []const u8 = "Unknown CPU",
     threads: u64 = 0,
+    physical: u64 = 0,
     max_khz: u64 = 0,
+    min_khz: u64 = 0,
+    governor: ?[]const u8 = null,
 };
+
+fn cpuField(line: []const u8, key: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, line, key)) return null;
+    const colon = std.mem.indexOfScalar(u8, line, ':') orelse return null;
+    return std.mem.trim(u8, line[colon + 1 ..], " \t");
+}
 
 fn readCpuInfo(io: std.Io, alloc: std.mem.Allocator) CpuInfo {
     var info = CpuInfo{};
     const data = readFile(io, alloc, "/proc/cpuinfo") orelse return info;
 
+    var sockets: [16]u32 = undefined;
+    var socket_count: usize = 0;
+    var cores_per_socket: u64 = 0;
+
     var it = std.mem.splitScalar(u8, data, '\n');
     while (it.next()) |line| {
         if (std.mem.startsWith(u8, line, "processor")) info.threads += 1;
-        if (std.mem.startsWith(u8, line, "model name")) {
-            if (std.mem.indexOfScalar(u8, line, ':')) |colon| {
-                info.model = std.mem.trim(u8, line[colon + 1 ..], " \t");
+        if (cpuField(line, "model name")) |model| info.model = model;
+        if (cpuField(line, "cpu cores")) |cores| {
+            cores_per_socket = std.fmt.parseInt(u64, cores, 10) catch cores_per_socket;
+        }
+        if (cpuField(line, "physical id")) |id| {
+            const socket = std.fmt.parseInt(u32, id, 10) catch continue;
+            var seen = false;
+            for (sockets[0..socket_count]) |known| {
+                if (known == socket) seen = true;
+            }
+            if (!seen and socket_count < sockets.len) {
+                sockets[socket_count] = socket;
+                socket_count += 1;
             }
         }
+    }
+
+    const sockets_n: u64 = if (socket_count > 0) socket_count else 1;
+    if (cores_per_socket > 0) {
+        info.physical = @min(cores_per_socket * sockets_n, info.threads);
+    } else {
+        info.physical = info.threads;
     }
 
     if (readLine(io, alloc, "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")) |freq| {
         info.max_khz = std.fmt.parseInt(u64, trim(freq), 10) catch 0;
     }
+    if (readLine(io, alloc, "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq")) |freq| {
+        info.min_khz = std.fmt.parseInt(u64, trim(freq), 10) catch 0;
+    }
+    info.governor = readLine(io, alloc, "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
 
     // "Intel(R) Core(TM) i5-8500 CPU @ 3.00GHz" -> "Intel(R) Core(TM) i5-8500"
     // The advertised base clock is redundant next to the real max clock.
@@ -264,6 +344,52 @@ fn readCpuInfo(io: std.Io, alloc: std.mem.Allocator) CpuInfo {
         info.model = info.model[0 .. info.model.len - 4];
     }
     return info;
+}
+
+fn parseCacheSize(s: []const u8) ?u64 {
+    var value = trim(s);
+    if (value.len == 0) return null;
+    var multiplier: u64 = 1;
+    switch (value[value.len - 1]) {
+        'K' => {
+            multiplier = 1 << 10;
+            value = value[0 .. value.len - 1];
+        },
+        'M' => {
+            multiplier = 1 << 20;
+            value = value[0 .. value.len - 1];
+        },
+        'G' => {
+            multiplier = 1 << 30;
+            value = value[0 .. value.len - 1];
+        },
+        else => {},
+    }
+    const count = std.fmt.parseInt(u64, value, 10) catch return null;
+    return count * multiplier;
+}
+
+/// Cache sizes of CPU 0, e.g. "L1d 32 KiB · L1i 32 KiB · L2 256 KiB · L3 9 MiB".
+fn readCaches(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
+    var parts: [8][]const u8 = undefined;
+    var n: usize = 0;
+
+    var index: usize = 0;
+    while (index < 12 and n < parts.len) : (index += 1) {
+        const base = std.fmt.allocPrint(alloc, "/sys/devices/system/cpu/cpu0/cache/index{d}", .{index}) catch continue;
+        const level = readLineFmt(io, alloc, "{s}/level", .{base}) orelse continue;
+        const kind = readLineFmt(io, alloc, "{s}/type", .{base}) orelse continue;
+        const size = readLineFmt(io, alloc, "{s}/size", .{base}) orelse continue;
+        const bytes = parseCacheSize(size) orelse continue;
+        var size_buf: [32]u8 = undefined;
+        const suffix = if (eql(kind, "Instruction")) "i" else if (eql(kind, "Data")) "d" else "";
+        parts[n] = std.fmt.allocPrint(alloc, "L{s}{s} {s}", .{
+            level, suffix, humanSize(&size_buf, bytes),
+        }) catch continue;
+        n += 1;
+    }
+    if (n == 0) return null;
+    return std.mem.join(alloc, " \u{00b7} ", parts[0..n]) catch null;
 }
 
 const MemInfo = struct {
@@ -392,6 +518,15 @@ fn readGpuNames(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
         } else {
             name = std.fmt.allocPrint(alloc, "GPU {X:0>4}:{X:0>4}", .{ vendor, device }) catch "GPU";
         }
+
+        if (std.fmt.allocPrint(alloc, "/sys/class/drm/{s}/device/driver", .{entry.name}) catch null) |driver_path| {
+            if (readLinkAlloc(io, alloc, driver_path)) |target| {
+                const driver = std.fs.path.basename(target);
+                if (driver.len > 0)
+                    name = std.fmt.allocPrint(alloc, "{s} [{s}]", .{ name, driver }) catch name;
+            }
+        }
+
         names[count] = name;
         count += 1;
     }
@@ -404,33 +539,25 @@ fn readDisplay(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
     var dir = std.Io.Dir.openDirAbsolute(io, "/sys/class/drm", .{ .iterate = true }) catch return null;
     defer dir.close(io);
 
+    var parts: [4][]const u8 = undefined;
+    var count: usize = 0;
+
     var it = dir.iterate();
     while (it.next(io) catch null) |entry| {
-        if (std.mem.indexOfScalar(u8, entry.name, '-') == null) continue;
-        if (std.mem.eql(u8, entry.name, "version")) continue;
-        const path = std.fmt.allocPrint(alloc, "/sys/class/drm/{s}/modes", .{entry.name}) catch continue;
-        const modes = readFile(io, alloc, path) orelse continue;
-        const first = std.mem.sliceTo(modes, '\n');
-        const mode = trim(first);
-        if (mode.len != 0) return mode;
-    }
-    return null;
-}
+        if (count >= parts.len) break;
+        const dash = std.mem.indexOfScalar(u8, entry.name, '-') orelse continue;
+        const connector = entry.name[dash + 1 ..];
+        if (connector.len == 0) continue;
 
-const Packages = struct {
-    count: u64,
-    manager: []const u8,
-};
+        const modes = readFile(io, alloc, std.fmt.allocPrint(alloc, "/sys/class/drm/{s}/modes", .{entry.name}) catch continue) orelse continue;
+        const mode = trim(std.mem.sliceTo(modes, '\n'));
+        if (mode.len == 0) continue;
 
-fn countPacman(io: std.Io) ?u64 {
-    var dir = std.Io.Dir.openDirAbsolute(io, "/var/lib/pacman/local", .{ .iterate = true }) catch return null;
-    defer dir.close(io);
-    var count: u64 = 0;
-    var it = dir.iterate();
-    while (it.next(io) catch null) |entry| {
-        if (entry.kind == .directory) count += 1;
+        parts[count] = std.fmt.allocPrint(alloc, "{s} ({s})", .{ mode, connector }) catch mode;
+        count += 1;
     }
-    return count;
+    if (count == 0) return null;
+    return std.mem.join(alloc, ", ", parts[0..count]) catch parts[0];
 }
 
 fn countLines(data: []const u8, prefix: []const u8) u64 {
@@ -442,13 +569,45 @@ fn countLines(data: []const u8, prefix: []const u8) u64 {
     return count;
 }
 
-fn readPackages(io: std.Io, alloc: std.mem.Allocator) ?Packages {
-    if (countPacman(io)) |count| return .{ .count = count, .manager = "pacman" };
-    if (readFile(io, alloc, "/var/lib/dpkg/status")) |data|
-        return .{ .count = countLines(data, "Package:"), .manager = "dpkg" };
-    if (readFile(io, alloc, "/lib/apk/db/installed")) |data|
-        return .{ .count = countLines(data, "P:"), .manager = "apk" };
-    return null;
+fn pushPackage(
+    alloc: std.mem.Allocator,
+    parts: *[6][]const u8,
+    n: *usize,
+    count: u64,
+    manager: []const u8,
+) void {
+    if (count == 0 or n.* >= parts.len) return;
+    parts[n.*] = std.fmt.allocPrint(alloc, "{d} ({s})", .{ count, manager }) catch return;
+    n.* += 1;
+}
+
+fn readPackages(io: std.Io, alloc: std.mem.Allocator, init: std.process.Init) ?[]const u8 {
+    var parts: [6][]const u8 = undefined;
+    var n: usize = 0;
+
+    if (countSubdirs(io, "/var/lib/pacman/local")) |count| {
+        pushPackage(alloc, &parts, &n, count, "pacman");
+    } else if (readFile(io, alloc, "/var/lib/dpkg/status")) |data| {
+        pushPackage(alloc, &parts, &n, countLines(data, "Package:"), "dpkg");
+    } else if (readFile(io, alloc, "/lib/apk/db/installed")) |data| {
+        pushPackage(alloc, &parts, &n, countLines(data, "P:"), "apk");
+    }
+
+    var flatpak: u64 = 0;
+    if (countSubdirs(io, "/var/lib/flatpak/app")) |count| flatpak += count;
+    if (envValue(init, "HOME")) |home| {
+        if (countSubdirs(io, std.fmt.allocPrint(alloc, "{s}/.local/share/flatpak/app", .{home}) catch "")) |count| {
+            flatpak += count;
+        }
+    }
+    pushPackage(alloc, &parts, &n, flatpak, "flatpak");
+
+    if (countFilesEnding(io, "/var/lib/snapd/snaps", ".snap")) |count| {
+        pushPackage(alloc, &parts, &n, count, "snap");
+    }
+
+    if (n == 0) return null;
+    return std.mem.join(alloc, ", ", parts[0..n]) catch null;
 }
 
 const DiskUsage = struct {
@@ -473,12 +632,12 @@ const StatFs = extern struct {
     f_spare: [4]i64,
 };
 
-fn readDiskUsage() ?DiskUsage {
+fn readDiskUsage(path: [:0]const u8) ?DiskUsage {
     if (comptime builtin.os.tag != .linux) return null;
     if (comptime @bitSizeOf(usize) != 64) return null;
 
     var st: StatFs = undefined;
-    const rc = std.os.linux.syscall2(.statfs, @intFromPtr("/"), @intFromPtr(&st));
+    const rc = std.os.linux.syscall2(.statfs, @intFromPtr(path.ptr), @intFromPtr(&st));
     if (std.os.linux.errno(rc) != .SUCCESS) return null;
 
     const frsize: u64 = if (st.f_frsize > 0) @intCast(st.f_frsize) else @intCast(st.f_bsize);
@@ -489,6 +648,236 @@ fn readDiskUsage() ?DiskUsage {
     };
 }
 
+/// Filesystem type of a mount point, from /proc/mounts.
+fn readFsType(io: std.Io, alloc: std.mem.Allocator, mountpoint: []const u8) ?[]const u8 {
+    const data = readFile(io, alloc, "/proc/mounts") orelse return null;
+    var lines = std.mem.splitScalar(u8, data, '\n');
+    while (lines.next()) |line| {
+        var fields = std.mem.tokenizeScalar(u8, line, ' ');
+        _ = fields.next() orelse continue; // device
+        const mount = fields.next() orelse continue;
+        if (!eql(mount, mountpoint)) continue;
+        return fields.next();
+    }
+    return null;
+}
+
+// ── Extra detail readers ────────────────────────────────────────────────────
+
+fn readDmi(io: std.Io, alloc: std.mem.Allocator, comptime field: []const u8) ?[]const u8 {
+    return readLineFmt(io, alloc, "/sys/devices/virtual/dmi/id/{s}", .{field});
+}
+
+/// "ASUSTeK COMPUTER INC." + "PRIME H310M-R R2.0", without repeating a prefix.
+fn combineNames(alloc: std.mem.Allocator, first: ?[]const u8, second: ?[]const u8) ?[]const u8 {
+    const name = second orelse return first;
+    if (first) |prefix| {
+        if (prefix.len == 0 or std.mem.startsWith(u8, name, prefix)) return name;
+        return std.fmt.allocPrint(alloc, "{s} {s}", .{ prefix, name }) catch name;
+    }
+    return name;
+}
+
+fn readInit(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
+    const link_paths = [_][]const u8{ "/sbin/init", "/usr/sbin/init" };
+    for (link_paths) |path| {
+        if (readLinkAlloc(io, alloc, path)) |target| {
+            const base = std.fs.path.basename(target);
+            if (base.len > 0 and !eql(base, "init") and !eql(base, "busybox")) return base;
+        }
+    }
+
+    const checks = [_]struct { path: []const u8, name: []const u8 }{
+        .{ .path = "/run/systemd/system", .name = "systemd" },
+        .{ .path = "/run/openrc", .name = "OpenRC" },
+        .{ .path = "/run/runit", .name = "runit" },
+        .{ .path = "/run/dinit", .name = "dinit" },
+        .{ .path = "/run/s6-rc", .name = "s6" },
+        .{ .path = "/run/service", .name = "s6" },
+    };
+    for (checks) |check| {
+        if (isDir(io, check.path)) return check.name;
+    }
+    return null;
+}
+
+fn readLoad(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
+    const data = readLine(io, alloc, "/proc/loadavg") orelse return null;
+    var parts: [3][]const u8 = undefined;
+    var n: usize = 0;
+    var it = std.mem.tokenizeAny(u8, data, " \t");
+    while (it.next()) |token| {
+        if (n >= parts.len) break;
+        parts[n] = token;
+        n += 1;
+    }
+    if (n < parts.len) return null;
+    return std.mem.join(alloc, " ", parts[0..]) catch null;
+}
+
+fn countProcesses(io: std.Io) ?u64 {
+    var dir = std.Io.Dir.openDirAbsolute(io, "/proc", .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    var count: u64 = 0;
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (entry.name.len == 0) continue;
+        var numeric = true;
+        for (entry.name) |c| {
+            if (!std.ascii.isDigit(c)) {
+                numeric = false;
+                break;
+            }
+        }
+        if (numeric) count += 1;
+    }
+    return count;
+}
+
+fn readTimezone(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
+    if (readLinkAlloc(io, alloc, "/etc/localtime")) |target| {
+        const prefixes = [_][]const u8{
+            "/usr/share/zoneinfo/",
+            "../usr/share/zoneinfo/",
+            "/usr/lib/zoneinfo/",
+        };
+        for (prefixes) |prefix| {
+            if (std.mem.startsWith(u8, target, prefix)) return target[prefix.len..];
+        }
+    }
+    return readLine(io, alloc, "/etc/timezone");
+}
+
+const SockaddrIn = extern struct {
+    family: u16,
+    port: u16,
+    addr: u32,
+    zero: [8]u8,
+};
+
+const IfReq = extern struct {
+    name: [16]u8,
+    sockaddr: SockaddrIn,
+    pad: [8]u8,
+};
+
+fn ifaceIpv4(fd: i32, name: []const u8) ?[4]u8 {
+    if (name.len >= 16) return null;
+    var ifr: IfReq = std.mem.zeroes(IfReq);
+    @memcpy(ifr.name[0..name.len], name);
+    const rc = std.os.linux.ioctl(fd, std.os.linux.SIOCGIFADDR, @intFromPtr(&ifr));
+    if (std.os.linux.errno(rc) != .SUCCESS) return null;
+    const octets = std.mem.asBytes(&ifr.sockaddr.addr);
+    return .{ octets[0], octets[1], octets[2], octets[3] };
+}
+
+fn readNetwork(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
+    if (comptime builtin.os.tag != .linux) return null;
+
+    const raw_fd = std.os.linux.socket(std.os.linux.AF.INET, std.os.linux.SOCK.DGRAM, 0);
+    if (std.os.linux.errno(raw_fd) != .SUCCESS) return null;
+    const fd: i32 = @intCast(raw_fd);
+    defer _ = std.os.linux.close(fd);
+
+    var dir = std.Io.Dir.openDirAbsolute(io, "/sys/class/net", .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+
+    var parts: [8][]const u8 = undefined;
+    var n: usize = 0;
+
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (n >= parts.len) break;
+        if (eql(entry.name, "lo")) continue;
+
+        const state = readLineFmt(io, alloc, "/sys/class/net/{s}/operstate", .{entry.name}) orelse "unknown";
+        if (eql(state, "down")) continue;
+
+        const octets = ifaceIpv4(fd, entry.name) orelse continue;
+        parts[n] = std.fmt.allocPrint(alloc, "{s} {d}.{d}.{d}.{d}", .{
+            entry.name, octets[0], octets[1], octets[2], octets[3],
+        }) catch continue;
+        n += 1;
+    }
+    if (n == 0) return null;
+    return std.mem.join(alloc, ", ", parts[0..n]) catch null;
+}
+
+fn readBattery(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
+    var dir = std.Io.Dir.openDirAbsolute(io, "/sys/class/power_supply", .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+
+    var parts: [4][]const u8 = undefined;
+    var n: usize = 0;
+
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (n >= parts.len) break;
+        const base = std.fmt.allocPrint(alloc, "/sys/class/power_supply/{s}", .{entry.name}) catch continue;
+        const kind = readLineFmt(io, alloc, "{s}/type", .{base}) orelse continue;
+        if (!eql(kind, "Battery")) continue;
+
+        const capacity = readLineFmt(io, alloc, "{s}/capacity", .{base});
+        const status = readLineFmt(io, alloc, "{s}/status", .{base});
+
+        if (capacity) |percent_left| {
+            parts[n] = if (status) |battery_status|
+                std.fmt.allocPrint(alloc, "{s}% ({s})", .{ percent_left, battery_status }) catch continue
+            else
+                std.fmt.allocPrint(alloc, "{s}%", .{percent_left}) catch continue;
+        } else if (status) |battery_status| {
+            parts[n] = battery_status;
+        } else continue;
+        n += 1;
+    }
+    if (n == 0) return null;
+    return std.mem.join(alloc, ", ", parts[0..n]) catch null;
+}
+
+fn isCpuTempChip(name: []const u8) bool {
+    const names = [_][]const u8{
+        "coretemp", "k10temp", "zenpower", "cpu_thermal", "soc_thermal", "cpu",
+    };
+    for (names) |candidate| {
+        if (eql(name, candidate)) return true;
+    }
+    return false;
+}
+
+fn readTemperature(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
+    var dir = std.Io.Dir.openDirAbsolute(io, "/sys/class/hwmon", .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+
+    var preferred: ?[]const u8 = null;
+    var fallback: ?[]const u8 = null;
+
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        const base = std.fmt.allocPrint(alloc, "/sys/class/hwmon/{s}", .{entry.name}) catch continue;
+        const chip = readLineFmt(io, alloc, "{s}/name", .{base}) orelse continue;
+
+        var max_milli: i64 = 0;
+        var index: usize = 1;
+        while (index <= 16) : (index += 1) {
+            const raw = readLineFmt(io, alloc, "{s}/temp{d}_input", .{ base, index }) orelse continue;
+            const milli = std.fmt.parseInt(i64, trim(raw), 10) catch continue;
+            if (milli > max_milli) max_milli = milli;
+        }
+        if (max_milli == 0) continue;
+
+        const value = std.fmt.allocPrint(alloc, "{d} \u{00b0}C ({s})", .{
+            @divTrunc(max_milli, 1000), chip,
+        }) catch continue;
+
+        if (isCpuTempChip(chip)) {
+            preferred = value;
+            break;
+        }
+        if (fallback == null) fallback = value;
+    }
+    return preferred orelse fallback;
+}
+
 fn envValue(init: std.process.Init, key: []const u8) ?[]const u8 {
     const value = init.environ_map.get(key) orelse return null;
     if (value.len == 0) return null;
@@ -497,9 +886,9 @@ fn envValue(init: std.process.Init, key: []const u8) ?[]const u8 {
 
 fn isShell(name: []const u8) bool {
     const shells = [_][]const u8{
-        "sh",     "bash", "zsh",  "fish", "dash",   "ksh",     "mksh",
-        "tcsh",   "csh",  "nu",   "elvish", "xonsh", "yash",    "ash",
-        "sudo",   "doas", "pkexec", "init",  "login",
+        "sh",   "bash", "zsh",    "fish",   "dash",  "ksh",  "mksh",
+        "tcsh", "csh",  "nu",     "elvish", "xonsh", "yash", "ash",
+        "sudo", "doas", "pkexec", "init",   "login",
     };
     for (shells) |shell| if (eql(name, shell)) return true;
     return false;
@@ -778,15 +1167,37 @@ fn run(init: std.process.Init) !u8 {
 
     report.add("OS", os.pretty);
 
-    const vendor = readLine(io, alloc, "/sys/devices/virtual/dmi/id/sys_vendor");
-    const product = readLine(io, alloc, "/sys/devices/virtual/dmi/id/product_name");
+    const vendor = readDmi(io, alloc, "sys_vendor");
+    const product = readDmi(io, alloc, "product_name");
     if (product orelse vendor) |host| {
         report.add("Host", host);
+    }
+
+    if (combineNames(alloc, readDmi(io, alloc, "board_vendor"), readDmi(io, alloc, "board_name"))) |board| {
+        report.add("Board", board);
+    }
+
+    {
+        const bios_version = readDmi(io, alloc, "bios_version");
+        const bios_date = readDmi(io, alloc, "bios_date");
+        if (bios_version) |b_version| {
+            if (bios_date) |b_date| {
+                report.add("BIOS", std.fmt.allocPrint(alloc, "{s} ({s})", .{ b_version, b_date }) catch b_version);
+            } else {
+                report.add("BIOS", b_version);
+            }
+        } else if (bios_date) |b_date| {
+            report.add("BIOS", b_date);
+        }
     }
 
     if (readLine(io, alloc, "/proc/sys/kernel/osrelease")) |kernel| {
         const full = std.fmt.allocPrint(alloc, "{s} {s}", .{ kernel, @tagName(builtin.cpu.arch) }) catch kernel;
         report.add("Kernel", full);
+    }
+
+    if (readInit(io, alloc)) |init_name| {
+        report.add("Init", init_name);
     }
 
     if (readLine(io, alloc, "/proc/uptime")) |uptime| {
@@ -795,9 +1206,16 @@ fn run(init: std.process.Init) !u8 {
         report.add("Uptime", alloc.dupe(u8, formatUptime(&buf, secs)) catch "<1m");
     }
 
-    if (readPackages(io, alloc)) |pkgs| {
-        const value = std.fmt.allocPrint(alloc, "{d} ({s})", .{ pkgs.count, pkgs.manager }) catch "";
-        report.add("Packages", value);
+    if (readLoad(io, alloc)) |load| {
+        report.add("Load", load);
+    }
+
+    if (countProcesses(io)) |procs| {
+        report.add("Processes", std.fmt.allocPrint(alloc, "{d}", .{procs}) catch "");
+    }
+
+    if (readPackages(io, alloc, init)) |pkgs| {
+        report.add("Packages", pkgs);
     }
 
     if (envValue(init, "SHELL")) |shell| {
@@ -810,8 +1228,21 @@ fn run(init: std.process.Init) !u8 {
         report.add("Desktop", name);
     }
 
+    if (envValue(init, "XDG_SESSION_TYPE")) |session| {
+        const pretty = if (eql(session, "wayland")) "Wayland" else if (eql(session, "x11")) "X11" else if (eql(session, "tty")) "TTY" else session;
+        report.add("Session", pretty);
+    }
+
     if (detectTerminal(io, alloc, init) orelse envValue(init, "TERM")) |term| {
         report.add("Terminal", term);
+    }
+
+    if (envValue(init, "LC_ALL") orelse envValue(init, "LANG")) |locale| {
+        report.add("Locale", locale);
+    }
+
+    if (readTimezone(io, alloc)) |timezone| {
+        report.add("Timezone", timezone);
     }
 
     if (readDisplay(io, alloc)) |display| {
@@ -820,16 +1251,35 @@ fn run(init: std.process.Init) !u8 {
 
     const cpu = readCpuInfo(io, alloc);
     {
-        var buf: [32]u8 = undefined;
-        var value: []const u8 = undefined;
+        var cores_buf: [32]u8 = undefined;
+        const cores = if (cpu.physical > 0)
+            std.fmt.bufPrint(&cores_buf, "{d}C/{d}T", .{ cpu.physical, cpu.threads }) catch "?"
+        else
+            std.fmt.bufPrint(&cores_buf, "{d}T", .{cpu.threads}) catch "?";
+
+        var freq_buf: [64]u8 = undefined;
+        var freq: []const u8 = "";
         if (cpu.max_khz > 0) {
-            const hundredths = cpu.max_khz / 10_000;
-            const freq = std.fmt.bufPrint(&buf, "{d}.{d:0>2} GHz", .{ hundredths / 100, hundredths % 100 }) catch "?";
-            value = std.fmt.allocPrint(alloc, "{s} ({d}) @ {s}", .{ cpu.model, cpu.threads, freq }) catch cpu.model;
-        } else {
-            value = std.fmt.allocPrint(alloc, "{s} ({d})", .{ cpu.model, cpu.threads }) catch cpu.model;
+            var max_buf: [16]u8 = undefined;
+            const max_ghz = formatGhz(&max_buf, cpu.max_khz);
+            if (cpu.min_khz > 0 and cpu.min_khz < cpu.max_khz) {
+                var min_buf: [16]u8 = undefined;
+                const min_ghz = formatGhz(&min_buf, cpu.min_khz);
+                freq = std.fmt.bufPrint(&freq_buf, " @ {s}-{s} GHz", .{ min_ghz, max_ghz }) catch "";
+            } else {
+                freq = std.fmt.bufPrint(&freq_buf, " @ {s} GHz", .{max_ghz}) catch "";
+            }
         }
+
+        const value = if (cpu.governor) |governor|
+            std.fmt.allocPrint(alloc, "{s} ({s}){s} [{s}]", .{ cpu.model, cores, freq, governor }) catch cpu.model
+        else
+            std.fmt.allocPrint(alloc, "{s} ({s}){s}", .{ cpu.model, cores, freq }) catch cpu.model;
         report.add("CPU", value);
+    }
+
+    if (readCaches(io, alloc)) |caches| {
+        report.add("Cache", caches);
     }
 
     if (readGpuNames(io, alloc)) |gpu| {
@@ -859,15 +1309,30 @@ fn run(init: std.process.Init) !u8 {
         }
     }
 
-    if (readDiskUsage()) |disk| {
+    if (readDiskUsage("/")) |disk| {
         var used_buf: [32]u8 = undefined;
         var total_buf: [32]u8 = undefined;
-        const value = std.fmt.allocPrint(alloc, "{s} / {s} ({d}%)", .{
+        var value = std.fmt.allocPrint(alloc, "{s} / {s} ({d}%)", .{
             humanSize(&used_buf, disk.used),
             humanSize(&total_buf, disk.total),
             percent(disk.used, disk.used + disk.free),
         }) catch "";
+        if (readFsType(io, alloc, "/")) |fs_type| {
+            value = std.fmt.allocPrint(alloc, "{s} - {s}", .{ value, fs_type }) catch value;
+        }
         report.add("Disk", value);
+    }
+
+    if (readNetwork(io, alloc)) |network| {
+        report.add("Network", network);
+    }
+
+    if (readBattery(io, alloc)) |battery| {
+        report.add("Battery", battery);
+    }
+
+    if (readTemperature(io, alloc)) |temperature| {
+        report.add("Temp", temperature);
     }
 
     const logo = if (no_logo) Logo{ .lines = &.{} } else selectLogo(logo_id);
@@ -920,4 +1385,28 @@ test "visibleLen ignores ANSI escapes" {
     try std.testing.expectEqual(@as(usize, 3), visibleLen("a\x1b[1;31mb\x1b[0mc"));
     try std.testing.expectEqual(@as(usize, 0), visibleLen("\x1b[0m"));
     try std.testing.expectEqual(@as(usize, 1), visibleLen("─"));
+}
+
+test "parseCacheSize" {
+    try std.testing.expectEqual(@as(u64, 32 * 1024), parseCacheSize("32K") orelse 0);
+    try std.testing.expectEqual(@as(u64, 9 * 1024 * 1024), parseCacheSize("9M") orelse 0);
+    try std.testing.expectEqual(@as(u64, 1024), parseCacheSize("1024") orelse 0);
+    try std.testing.expect(parseCacheSize("") == null);
+}
+
+test "formatGhz" {
+    var buf: [16]u8 = undefined;
+    try std.testing.expectEqualStrings("4.10", formatGhz(&buf, 4_100_000));
+    try std.testing.expectEqualStrings("0.80", formatGhz(&buf, 800_000));
+}
+
+test "combineNames" {
+    const alloc = std.testing.allocator;
+    const combined = combineNames(alloc, "ASUSTeK COMPUTER INC.", "PRIME H310M-R R2.0") orelse
+        return error.OutOfMemory;
+    defer alloc.free(combined);
+    try std.testing.expectEqualStrings("ASUSTeK COMPUTER INC. PRIME H310M-R R2.0", combined);
+
+    const already = combineNames(alloc, "ASUSTeK", "ASUSTeK PRIME") orelse return error.OutOfMemory;
+    try std.testing.expectEqualStrings("ASUSTeK PRIME", already);
 }

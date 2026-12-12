@@ -9,32 +9,38 @@ prints, and exits in about **3 ms**.
 ```
            .-------------------------:                   csemanpeter@cachyos-desktop
           .+=========================.                   ───────────────────────────
-         :++===++==================-       :++-          OS         CachyOS
-        :*++====+++++=============-        .==:          Host       Hyrican PC H310M-R R2.0
-       -*+++=====+***++==========:                       Kernel     7.3.8-1-cachyos x86_64
-      =*++++========------------:                        Uptime     14h 15m
-     =*+++++=====-                     ...               Packages   1472 (pacman)
-   .+*+++++=-===:                    .=+++=:             Shell      fish
-  :++++=====-==:                     -*****+             Desktop    KDE
- :++========-=.                      .=+**+.             Terminal   konsole
-.+==========-.                          .                Display    1920x1080
- :+++++++====-                                .--==-.    CPU        Intel(R) Core(TM) i5-8500 (6) @ 4.10 GHz
-  :++==========.                             :+++++++:   GPU        NVIDIA Corporation TU116 [GeForce GTX 1660 SUPER]
-   .-===========.                            =*****+*+   Memory     6.7 GiB / 15.5 GiB (43%)
-    .-===========:                           .+*****+:   Swap       1.7 GiB / 15.5 GiB
-      -=======++++:::::::::::::::::::::::::-:  .---:     Disk       279.3 GiB / 464.4 GiB (63%)
-       :======++++====+++******************=.
-        :=====+++==========++++++++++++++*-
-         .====++==============++++++++++*-
-          .===+==================+++++++:
-           .-=======================+++:
-             ..........................
+         :++===++==================-       :++-          OS          CachyOS
+        :*++====+++++=============-        .==:          Host        Hyrican PC H310M-R R2.0
+       -*+++=====+***++==========:                       Board       ASUSTeK COMPUTER INC. PRIME H310M-R R2.0
+      =*++++========------------:                        BIOS        9023 (11/12/2019)
+     =*+++++=====-                     ...               Kernel      7.3.8-1-cachyos x86_64
+   .+*+++++=-===:                    .=+++=:             Init        systemd
+  :++++=====-==:                     -*****+             Uptime      14h 39m
+ :++========-=.                      .=+**+.             Load        0.64 0.50 0.64
+.+==========-.                          .                Processes   312
+ :+++++++====-                                .--==-.    Packages    1474 (pacman), 2 (flatpak)
+  :++==========.                             :+++++++:   Shell       fish
+   .-===========.                            =*****+*+   Desktop     KDE
+    .-===========:                           .+*****+:   Session     Wayland
+      -=======++++:::::::::::::::::::::::::-:  .---:     Terminal    konsole
+       :======++++====+++******************=.            Locale      hu_HU.UTF-8
+        :=====+++==========++++++++++++++*-              Timezone    Europe/Budapest
+         .====++==============++++++++++*-               Display     1920x1080 (DP-3)
+          .===+==================+++++++:                CPU         Intel(R) Core(TM) i5-8500 (6C/6T) @ 0.80-4.10 GHz [performance]
+           .-=======================+++:                 Cache       L1d 32 KiB · L1i 32 KiB · L2 256 KiB · L3 9 MiB
+             ..........................                  GPU         NVIDIA Corporation TU116 [GeForce GTX 1660 SUPER] [nvidia]
+                                                         Memory      7.2 GiB / 15.5 GiB (46%)
+                                                         Swap        1.7 GiB / 15.5 GiB
+                                                         Disk        279.4 GiB / 464.4 GiB (63%) - ext4
+                                                         Network     enp3s0 192.168.1.8, tailscale0 100.126.18.79
+                                                         Temp        44 °C (coretemp)
 ```
 
 ## Philosophy
 
-- **No subprocesses.** Everything comes from `/proc`, `/sys` and a single
-  `statfs` call. No `lspci`, `df` or `uname` forks.
+- **No subprocesses.** Everything comes from `/proc`, `/sys`, a single
+  `statfs` call and one `ioctl` for network addresses. No `lspci`, `df` or
+  `uname` forks.
 - **No dependencies.** A static, stripped binary of well under a megabyte.
 - **No config.** Colors come from `/etc/os-release`; the logo is picked by
   distro ID. There is nothing to configure and nothing to theme.
@@ -117,24 +123,42 @@ to stderr, leaving the normal report on stdout untouched.
 
 ## What it shows
 
-OS, host, kernel, uptime, packages, shell, desktop, terminal, display,
-CPU, GPU, memory, swap and root-disk usage.
+OS, host, board, BIOS, kernel, init system, uptime, load average, process
+count, packages, shell, desktop, session type, terminal, locale, timezone,
+display, CPU (model, cores/threads, frequency range, governor, caches), GPU
+and driver, memory, swap, root-disk usage and filesystem, network interfaces
+with IPv4 addresses, battery, and CPU temperature.
 
-| Line     | Source                                                        |
-|----------|---------------------------------------------------------------|
-| OS       | `/etc/os-release`                                             |
-| Host     | `/sys/devices/virtual/dmi/id`                                 |
-| Kernel   | `/proc/sys/kernel/osrelease`                                  |
-| Uptime   | `/proc/uptime`                                                |
-| Packages | `/var/lib/pacman/local`, `/var/lib/dpkg/status`, `/lib/apk/db/installed` |
-| Shell    | `$SHELL`                                                      |
-| Desktop  | `$XDG_CURRENT_DESKTOP`, `$DESKTOP_SESSION`                    |
-| Terminal | `$TERM_PROGRAM`, then parent-process walk via `/proc`         |
-| Display  | `/sys/class/drm/*/modes`                                      |
-| CPU      | `/proc/cpuinfo`, `cpufreq`                                    |
-| GPU      | `/sys/class/drm`, names resolved from `pci.ids` when present  |
-| Memory   | `/proc/meminfo`                                               |
-| Disk     | `statfs("/")`                                                 |
+Every line is optional: if a value cannot be read, the line is omitted.
+
+| Line       | Source                                                        |
+|------------|---------------------------------------------------------------|
+| OS         | `/etc/os-release`                                             |
+| Host       | `/sys/devices/virtual/dmi/id/{sys_vendor,product_name}`       |
+| Board      | `/sys/devices/virtual/dmi/id/{board_vendor,board_name}`       |
+| BIOS       | `/sys/devices/virtual/dmi/id/{bios_version,bios_date}`        |
+| Kernel     | `/proc/sys/kernel/osrelease`                                  |
+| Init       | `/sbin/init` symlink, `/run/systemd`, `/run/openrc`, `/run/runit`, `/run/dinit`, `/run/s6-rc` |
+| Uptime     | `/proc/uptime`                                                |
+| Load       | `/proc/loadavg`                                               |
+| Processes  | `/proc/<pid>` directories                                     |
+| Packages   | pacman, dpkg and apk databases; flatpak and snap when present |
+| Shell      | `$SHELL`                                                      |
+| Desktop    | `$XDG_CURRENT_DESKTOP`, `$DESKTOP_SESSION`                    |
+| Session    | `$XDG_SESSION_TYPE`                                           |
+| Terminal   | `$TERM_PROGRAM`, then parent-process walk via `/proc`         |
+| Locale     | `$LC_ALL`, `$LANG`                                            |
+| Timezone   | `/etc/localtime` symlink, `/etc/timezone`                     |
+| Display    | `/sys/class/drm/*/modes`, connected connectors                |
+| CPU        | `/proc/cpuinfo`, `cpufreq`                                    |
+| Cache      | `/sys/devices/system/cpu/cpu0/cache`                          |
+| GPU        | `/sys/class/drm`, driver link, names from `pci.ids`           |
+| Memory     | `/proc/meminfo`                                               |
+| Swap       | `/proc/meminfo`                                               |
+| Disk       | `statfs("/")`, filesystem type from `/proc/mounts`            |
+| Network    | `/sys/class/net`, `SIOCGIFADDR` via `ioctl`                   |
+| Battery    | `/sys/class/power_supply/*`                                   |
+| Temp       | `/sys/class/hwmon/*/temp*_input`, preferred CPU sensor        |
 
 ## Credits
 

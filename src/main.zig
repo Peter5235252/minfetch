@@ -6,7 +6,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-const version = "1.3.0";
+const version = "1.4.0";
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 
@@ -168,6 +168,142 @@ const Report = struct {
         self.len += 1;
     }
 };
+
+// ── Configuration ────────────────────────────────────────────────────────────
+// minfetch runs without a config file. On the first interactive run it offers
+// a setup screen and saves the choices; `--setup` reopens it at any time.
+
+const Field = struct {
+    /// Lowercase name used in the config file.
+    id: []const u8,
+    /// Label used by the report and the setup screen.
+    label: []const u8,
+};
+
+const all_fields = [_]Field{
+    .{ .id = "os", .label = "OS" },
+    .{ .id = "host", .label = "Host" },
+    .{ .id = "board", .label = "Board" },
+    .{ .id = "bios", .label = "BIOS" },
+    .{ .id = "kernel", .label = "Kernel" },
+    .{ .id = "init", .label = "Init" },
+    .{ .id = "uptime", .label = "Uptime" },
+    .{ .id = "load", .label = "Load" },
+    .{ .id = "processes", .label = "Processes" },
+    .{ .id = "packages", .label = "Packages" },
+    .{ .id = "shell", .label = "Shell" },
+    .{ .id = "desktop", .label = "Desktop" },
+    .{ .id = "session", .label = "Session" },
+    .{ .id = "terminal", .label = "Terminal" },
+    .{ .id = "locale", .label = "Locale" },
+    .{ .id = "timezone", .label = "Timezone" },
+    .{ .id = "display", .label = "Display" },
+    .{ .id = "cpu", .label = "CPU" },
+    .{ .id = "cache", .label = "Cache" },
+    .{ .id = "gpu", .label = "GPU" },
+    .{ .id = "memory", .label = "Memory" },
+    .{ .id = "swap", .label = "Swap" },
+    .{ .id = "disk", .label = "Disk" },
+    .{ .id = "network", .label = "Network" },
+    .{ .id = "battery", .label = "Battery" },
+    .{ .id = "temp", .label = "Temp" },
+};
+
+const Config = struct {
+    enabled: [all_fields.len]bool,
+    logo: bool = true,
+    color: bool = true,
+
+    fn defaults() Config {
+        var config: Config = .{ .enabled = undefined };
+        for (&config.enabled) |*enabled| enabled.* = true;
+        return config;
+    }
+};
+
+fn fieldIndexById(id: []const u8) ?usize {
+    for (all_fields, 0..) |field, i| {
+        if (eql(field.id, id)) return i;
+    }
+    return null;
+}
+
+fn fieldEnabled(config: *const Config, label: []const u8) bool {
+    for (all_fields, 0..) |field, i| {
+        if (eql(field.label, label)) return config.enabled[i];
+    }
+    return true;
+}
+
+fn parseBool(value: []const u8) ?bool {
+    if (eql(value, "true") or eql(value, "1") or eql(value, "yes") or eql(value, "on")) return true;
+    if (eql(value, "false") or eql(value, "0") or eql(value, "no") or eql(value, "off")) return false;
+    return null;
+}
+
+fn configPath(alloc: std.mem.Allocator, init: std.process.Init) ?[]const u8 {
+    if (envValue(init, "MINFETCH_CONFIG")) |path| return path;
+    if (envValue(init, "XDG_CONFIG_HOME")) |base| {
+        return std.fmt.allocPrint(alloc, "{s}/minfetch/config", .{base}) catch null;
+    }
+    if (envValue(init, "HOME")) |home| {
+        return std.fmt.allocPrint(alloc, "{s}/.config/minfetch/config", .{home}) catch null;
+    }
+    return null;
+}
+
+fn loadConfig(io: std.Io, alloc: std.mem.Allocator, path: []const u8) ?Config {
+    const data = readFile(io, alloc, path) orelse return null;
+    var config = Config.defaults();
+
+    var lines = std.mem.splitScalar(u8, data, '\n');
+    while (lines.next()) |raw_line| {
+        const line = trim(raw_line);
+        if (line.len == 0 or line[0] == '#') continue;
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = trim(line[0..equals]);
+        const value = trim(line[equals + 1 ..]);
+
+        if (eql(key, "logo")) {
+            if (parseBool(value)) |enabled| config.logo = enabled;
+        } else if (eql(key, "color")) {
+            if (parseBool(value)) |enabled| config.color = enabled;
+        } else if (eql(key, "fields")) {
+            for (&config.enabled) |*enabled| enabled.* = false;
+            var ids = std.mem.tokenizeAny(u8, value, ", \t");
+            while (ids.next()) |id| {
+                if (fieldIndexById(id)) |index| config.enabled[index] = true;
+            }
+        }
+    }
+    return config;
+}
+
+fn saveConfig(io: std.Io, path: []const u8, config: *const Config) !void {
+    if (std.fs.path.dirname(path)) |dir| {
+        std.Io.Dir.createDirAbsolute(io, dir, .default_dir) catch {};
+    }
+
+    var buf: [4096]u8 = undefined;
+    var text = std.Io.Writer.fixed(&buf);
+    try text.writeAll("# minfetch configuration\n");
+    try text.writeAll("# Reopen this screen with: minfetch --setup\n\n");
+    try text.print("logo = {s}\n", .{if (config.logo) "true" else "false"});
+    try text.print("color = {s}\n", .{if (config.color) "true" else "false"});
+    try text.writeAll("fields = ");
+    var first = true;
+    for (all_fields, 0..) |field, i| {
+        if (!config.enabled[i]) continue;
+        if (!first) try text.writeAll(",");
+        try text.writeAll(field.id);
+        first = false;
+    }
+    try text.writeAll("\n");
+
+    var file = try std.Io.Dir.createFileAbsolute(io, path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, text.buffered());
+}
 
 // ── Logos ────────────────────────────────────────────────────────────────────
 // Full-size, colored distro art lives in logos.zig. Add new distros there.
@@ -928,6 +1064,7 @@ fn render(
     report: *const Report,
     logo: Logo,
     palette: Palette,
+    config: *const Config,
 ) !void {
     var out_buf: [8192]u8 = undefined;
     var fw = std.Io.File.stdout().writerStreaming(io, &out_buf);
@@ -938,11 +1075,19 @@ fn render(
         readLine(io, alloc, "/proc/sys/kernel/hostname") orelse "localhost",
     }) catch "user@localhost";
 
+    var visible: [32]Line = undefined;
+    var visible_len: usize = 0;
+    for (report.lines[0..report.len]) |line| {
+        if (!fieldEnabled(config, line.key)) continue;
+        visible[visible_len] = line;
+        visible_len += 1;
+    }
+
     var key_width: usize = 0;
-    for (report.lines[0..report.len]) |line| key_width = @max(key_width, line.key.len);
+    for (visible[0..visible_len]) |line| key_width = @max(key_width, line.key.len);
 
     const logo_width = logoWidth(logo);
-    const rows = @max(logo.lines.len, report.len + 2);
+    const rows = @max(logo.lines.len, visible_len + 2);
     const accent = palette.accent orelse "";
     const reset = palette.reset();
 
@@ -968,8 +1113,8 @@ fn render(
             try w.print("{s}", .{accent});
             for (0..title.len) |_| try w.writeAll("─");
             try w.print("{s}\n", .{reset});
-        } else if (i - 2 < report.len) {
-            const line = report.lines[i - 2];
+        } else if (i - 2 < visible_len) {
+            const line = visible[i - 2];
             try w.print("{s}{s}{s}", .{ accent, line.key, reset });
             var pad = key_width - line.key.len + 3;
             while (pad > 0) : (pad -= 1) try w.writeAll(" ");
@@ -999,10 +1144,12 @@ fn printHelp(io: std.Io) !void {
         \\      --list-logos List the available logo IDs
         \\      --test-logos Print every logo once for inspection
         \\      --debug      Show detected values on stderr
+        \\      --setup      Reopen the interactive setup screen
         \\
         \\The logo ID is the ID= field from /etc/os-release, or "tux".
-        \\minfetch reads /proc and /sys directly. No config, no daemon,
-        \\no dependencies.
+        \\The first interactive run opens a setup screen; choices are saved to
+        \\~/.config/minfetch/config and can be changed with --setup.
+        \\minfetch reads /proc and /sys directly. No daemon, no dependencies.
         \\
     ;
     var buf: [1024]u8 = undefined;
@@ -1018,6 +1165,13 @@ fn printVersion(io: std.Io) !void {
     try fw.interface.flush();
 }
 
+fn printMessage(io: std.Io, comptime fmt: []const u8, args: anytype) !void {
+    var buf: [1024]u8 = undefined;
+    var fw = std.Io.File.stdout().writerStreaming(io, &buf);
+    try fw.interface.print(fmt, args);
+    try fw.interface.flush();
+}
+
 fn printError(io: std.Io, message: []const u8, arg: ?[]const u8) void {
     var buf: [1024]u8 = undefined;
     var fw = std.Io.File.stderr().writerStreaming(io, &buf);
@@ -1029,6 +1183,175 @@ fn printError(io: std.Io, message: []const u8, arg: ?[]const u8) void {
     }
     w.writeAll("Try 'minfetch --help' for more information.\n") catch {};
     w.flush() catch {};
+}
+
+// ── Setup TUI ────────────────────────────────────────────────────────────────
+
+const SetupKey = enum { up, down, left, right, toggle, save, cancel, all, none, other };
+
+fn readSetupKey() ?SetupKey {
+    var byte: [1]u8 = undefined;
+    const n = std.posix.read(std.posix.STDIN_FILENO, &byte) catch return null;
+    if (n == 0) return null; // VTIME expired
+
+    return switch (byte[0]) {
+        'k', 'K' => .up,
+        'j', 'J' => .down,
+        'h', 'H' => .left,
+        'l', 'L' => .right,
+        ' ' => .toggle,
+        '\r', '\n' => .save,
+        'q', 'Q', 3 => .cancel, // 3 = Ctrl-C, handled here because ISIG is off
+        'a', 'A' => .all,
+        'n', 'N' => .none,
+        0x1b => readSetupEscape(),
+        else => .other,
+    };
+}
+
+fn readSetupEscape() SetupKey {
+    var seq: [2]u8 = undefined;
+    const n1 = std.posix.read(std.posix.STDIN_FILENO, seq[0..1]) catch return .cancel;
+    if (n1 == 0 or seq[0] != '[') return .cancel;
+    const n2 = std.posix.read(std.posix.STDIN_FILENO, seq[1..2]) catch return .cancel;
+    if (n2 == 0) return .cancel;
+    return switch (seq[1]) {
+        'A' => .up,
+        'B' => .down,
+        'C' => .right,
+        'D' => .left,
+        else => .other,
+    };
+}
+
+/// Rows used by the two field columns; the last row holds Logo and Colors.
+const setup_rows = (all_fields.len + 1) / 2;
+
+const SetupCell = struct { row: usize, col: usize };
+
+fn setupCell(cursor: usize) SetupCell {
+    if (cursor < all_fields.len) {
+        return .{ .row = cursor % setup_rows, .col = cursor / setup_rows };
+    }
+    return .{ .row = setup_rows, .col = cursor - all_fields.len };
+}
+
+fn setupCursor(row: usize, col: usize) usize {
+    if (row == setup_rows) return all_fields.len + @min(col, 1);
+    return col * setup_rows + row;
+}
+
+fn drawSetupCell(w: *std.Io.Writer, selected: bool, checked: bool, label: []const u8) !void {
+    if (selected) try w.writeAll("\x1b[7m");
+    try w.print("  [{c}] {s:<10}", .{ if (checked) @as(u8, 'x') else ' ', label });
+    if (selected) try w.writeAll("\x1b[0m");
+}
+
+fn drawSetup(w: *std.Io.Writer, config: *const Config, cursor: usize, path: []const u8, first_run: bool) !void {
+    try w.writeAll("\x1b[2J\x1b[H");
+    if (config.color) try w.writeAll("\x1b[1;36m");
+    try w.writeAll("minfetch setup");
+    if (config.color) try w.writeAll("\x1b[0m");
+    try w.writeAll("\n");
+    if (first_run) try w.writeAll("First run: choose what minfetch shows.\n");
+    try w.writeAll("\u{2190}\u{2191}\u{2193}\u{2192} or hjkl move \u{00b7} space toggle " ++
+        "\u{00b7} a all \u{00b7} n none \u{00b7} enter save \u{00b7} q cancel\n\n");
+
+    const active = setupCell(cursor);
+    for (0..setup_rows + 1) |row| {
+        if (row == setup_rows) try w.writeAll("\n");
+
+        const left = setupCursor(row, 0);
+        try drawSetupCell(w, active.row == row and active.col == 0, setupChecked(config, left), setupLabel(left));
+        try w.writeAll("   ");
+        const right = setupCursor(row, 1);
+        try drawSetupCell(w, active.row == row and active.col == 1, setupChecked(config, right), setupLabel(right));
+        try w.writeAll("\n");
+    }
+
+    try w.print("\nConfig: {s}\n", .{path});
+}
+
+fn setupLabel(cursor: usize) []const u8 {
+    if (cursor < all_fields.len) return all_fields[cursor].label;
+    return if (cursor == all_fields.len) "Logo" else "Colors";
+}
+
+fn setupChecked(config: *const Config, cursor: usize) bool {
+    if (cursor < all_fields.len) return config.enabled[cursor];
+    return if (cursor == all_fields.len) config.logo else config.color;
+}
+
+fn toggleSetup(config: *Config, cursor: usize) void {
+    if (cursor < all_fields.len) {
+        config.enabled[cursor] = !config.enabled[cursor];
+    } else if (cursor == all_fields.len) {
+        config.logo = !config.logo;
+    } else {
+        config.color = !config.color;
+    }
+}
+
+/// Interactive setup. Returns the chosen config when the user saves, or null
+/// when they cancel. The file is written only on save.
+fn runSetup(io: std.Io, path: []const u8, initial: Config, first_run: bool) ?Config {
+    const original = std.posix.tcgetattr(std.posix.STDIN_FILENO) catch return null;
+    var raw = original;
+    raw.lflag.ICANON = false;
+    raw.lflag.ECHO = false;
+    raw.lflag.ISIG = false;
+    raw.cc[@backingInt(std.posix.V.MIN)] = 0;
+    raw.cc[@backingInt(std.posix.V.TIME)] = 1;
+    std.posix.tcsetattr(std.posix.STDIN_FILENO, .NOW, raw) catch return null;
+
+    var out_buf: [8192]u8 = undefined;
+    var fw = std.Io.File.stdout().writerStreaming(io, &out_buf);
+    const w = &fw.interface;
+
+    w.writeAll("\x1b[?1049h\x1b[?25l") catch return null;
+    defer {
+        w.writeAll("\x1b[0m\x1b[?25h\x1b[?1049l") catch {};
+        w.flush() catch {};
+        std.posix.tcsetattr(std.posix.STDIN_FILENO, .NOW, original) catch {};
+    }
+
+    var config = initial;
+    var cursor: usize = 0;
+    var saved = false;
+
+    while (true) {
+        drawSetup(w, &config, cursor, path, first_run) catch return null;
+        w.flush() catch return null;
+
+        const key = readSetupKey() orelse continue;
+        const cell = setupCell(cursor);
+        switch (key) {
+            .up => cursor = setupCursor(if (cell.row == 0) setup_rows else cell.row - 1, cell.col),
+            .down => cursor = setupCursor(if (cell.row == setup_rows) 0 else cell.row + 1, cell.col),
+            .left, .right => cursor = setupCursor(cell.row, 1 - cell.col),
+            .toggle => toggleSetup(&config, cursor),
+            .all => for (&config.enabled) |*enabled| {
+                enabled.* = true;
+            },
+            .none => for (&config.enabled) |*enabled| {
+                enabled.* = false;
+            },
+            .save => {
+                saved = true;
+                break;
+            },
+            .cancel => break,
+            .other => {},
+        }
+    }
+
+    if (!saved) return null;
+
+    saveConfig(io, path, &config) catch |err| {
+        printError(io, "could not save configuration", @errorName(err));
+        return null;
+    };
+    return config;
 }
 
 // ── Debug tools ──────────────────────────────────────────────────────────────
@@ -1099,6 +1422,7 @@ fn run(init: std.process.Init) !u8 {
     var list_logos = false;
     var test_logos = false;
     var debug = false;
+    var setup = false;
     var logo_override: ?[]const u8 = null;
 
     var args = init.minimal.args.iterate();
@@ -1120,6 +1444,8 @@ fn run(init: std.process.Init) !u8 {
             test_logos = true;
         } else if (eql(arg, "--debug")) {
             debug = true;
+        } else if (eql(arg, "--setup")) {
+            setup = true;
         } else if (eql(arg, "--logo")) {
             logo_override = args.next() orelse {
                 printError(io, "missing value for --logo", null);
@@ -1147,10 +1473,46 @@ fn run(init: std.process.Init) !u8 {
         }
     }
 
-    const os = readOsInfo(io, alloc);
     const is_tty = std.Io.File.stdout().isTty(io) catch false;
+    const stdin_tty = std.Io.File.stdin().isTty(io) catch false;
+    const config_file = configPath(alloc, init);
+    var config = Config.defaults();
+    var config_exists = false;
+    if (config_file) |path| {
+        if (loadConfig(io, alloc, path)) |loaded| {
+            config = loaded;
+            config_exists = true;
+        }
+    }
+
+    if (setup) {
+        if (config_file == null or !is_tty or !stdin_tty) {
+            printError(io, "setup needs an interactive terminal", null);
+            return 1;
+        }
+        if (runSetup(io, config_file.?, config, !config_exists)) |saved| {
+            config = saved;
+            try printMessage(io, "Saved configuration to {s}\n", .{config_file.?});
+        } else {
+            try printMessage(io, "Setup cancelled; nothing saved.\n", .{});
+        }
+        return 0;
+    }
+
+    // Ask on the first interactive run; utility and debug commands never block.
+    if (!config_exists and is_tty and stdin_tty and !debug and !test_logos and
+        envValue(init, "MINFETCH_NO_SETUP") == null)
+    {
+        if (config_file) |path| {
+            if (runSetup(io, path, config, true)) |saved| {
+                config = saved;
+            }
+        }
+    }
+
+    const os = readOsInfo(io, alloc);
     const no_color_env = envValue(init, "NO_COLOR") != null;
-    const color_on = is_tty and !no_color and !no_color_env;
+    const color_on = is_tty and !no_color and !no_color_env and config.color;
     const palette = Palette{ .accent = if (color_on) try makeAccent(alloc, os.ansi) else null };
     const logo_id = if (logo_override) |override| override else resolveLogoId(os.id);
 
@@ -1335,8 +1697,9 @@ fn run(init: std.process.Init) !u8 {
         report.add("Temp", temperature);
     }
 
-    const logo = if (no_logo) Logo{ .lines = &.{} } else selectLogo(logo_id);
-    try render(io, alloc, init, &report, logo, palette);
+    const show_logo = !no_logo and (config.logo or logo_override != null);
+    const logo = if (show_logo) selectLogo(logo_id) else Logo{ .lines = &.{} };
+    try render(io, alloc, init, &report, logo, palette, &config);
     return 0;
 }
 
@@ -1409,4 +1772,45 @@ test "combineNames" {
 
     const already = combineNames(alloc, "ASUSTeK", "ASUSTeK PRIME") orelse return error.OutOfMemory;
     try std.testing.expectEqualStrings("ASUSTeK PRIME", already);
+}
+
+test "field registry" {
+    for (all_fields, 0..) |field, i| {
+        try std.testing.expect(field.id.len > 0);
+        try std.testing.expect(field.label.len > 0);
+        for (all_fields[i + 1 ..]) |other| {
+            try std.testing.expect(!eql(field.id, other.id));
+            try std.testing.expect(!eql(field.label, other.label));
+        }
+    }
+
+    var config = Config.defaults();
+    for (config.enabled) |enabled| try std.testing.expect(enabled);
+    try std.testing.expect(fieldEnabled(&config, "CPU"));
+
+    config.enabled[fieldIndexById("cpu").?] = false;
+    try std.testing.expect(!fieldEnabled(&config, "CPU"));
+    try std.testing.expect(fieldEnabled(&config, "OS"));
+}
+
+test "setup grid round-trips every cursor" {
+    var seen: [all_fields.len + 2]bool = @splat(false);
+    for (0..all_fields.len + 2) |cursor| {
+        const cell = setupCell(cursor);
+        try std.testing.expect(cell.row <= setup_rows);
+        try std.testing.expect(cell.col <= 1);
+        try std.testing.expectEqual(cursor, setupCursor(cell.row, cell.col));
+
+        const slot = cell.row * 2 + cell.col;
+        try std.testing.expect(!seen[slot]);
+        seen[slot] = true;
+    }
+    for (seen) |occupied| try std.testing.expect(occupied);
+}
+
+test "parseBool" {
+    try std.testing.expectEqual(true, parseBool("true").?);
+    try std.testing.expectEqual(true, parseBool("1").?);
+    try std.testing.expectEqual(false, parseBool("off").?);
+    try std.testing.expect(parseBool("maybe") == null);
 }

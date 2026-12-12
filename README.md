@@ -2,9 +2,10 @@
 
 A tiny, fast system information tool for Linux, written in Zig.
 
-fastfetch without the features you never asked for. One binary, no config,
-no dependencies, no shelling out — it reads `/proc` and `/sys` directly,
-prints, and exits in about **3 ms**.
+fastfetch without the features you never asked for. One binary, no
+dependencies, no shelling out — it reads `/proc` and `/sys` directly, prints,
+and exits in about **3 ms**. On the first interactive run it asks once which
+fields you want and remembers the answer.
 
 ```
            .-------------------------:                   csemanpeter@cachyos-desktop
@@ -42,8 +43,9 @@ prints, and exits in about **3 ms**.
   `statfs` call and one `ioctl` for network addresses. No `lspci`, `df` or
   `uname` forks.
 - **No dependencies.** A static, stripped binary of well under a megabyte.
-- **No config.** Colors come from `/etc/os-release`; the logo is picked by
-  distro ID. There is nothing to configure and nothing to theme.
+- **Config only if you want it.** The first interactive run offers a setup
+  screen and saves your choices. Until then, colors come from
+  `/etc/os-release` and the logo is picked by distro ID.
 - **Honest.** If something cannot be read, the line is simply omitted.
 - **Small source.** Three files: `main.zig`, `logos.zig`, `build.zig`.
 
@@ -95,10 +97,42 @@ minfetch [options]
       --list-logos List the available logo IDs
       --test-logos Print every logo once for inspection
       --debug      Show detected values on stderr
+      --setup      Reopen the interactive setup screen
 ```
 
 Colors are disabled automatically when stdout is not a terminal, or when
 `NO_COLOR` is set.
+
+### Customizing the report
+
+The first time you run `minfetch` in a terminal, it opens a setup screen. Move
+with the arrow keys or `hjkl`, toggle with `space`, enable everything with `a`,
+disable everything with `n`, save with `Enter`, and cancel with `q`.
+
+Reopen it whenever you like:
+
+```sh
+minfetch --setup
+```
+
+The choices are saved to `$XDG_CONFIG_HOME/minfetch/config`, or
+`~/.config/minfetch/config` when `XDG_CONFIG_HOME` is unset. The file is plain
+text and can be edited by hand:
+
+```
+logo = true
+color = true
+fields = os,host,board,bios,kernel,init,uptime,load,processes,packages,shell,desktop,session,terminal,locale,timezone,display,cpu,cache,gpu,memory,swap,disk,network,battery,temp
+```
+
+Only the IDs listed in `fields` are shown; `logo` and `color` control the
+distro art and ANSI colors. Command-line flags such as `--no-color`,
+`--no-logo` and `--logo <id>` always override the file.
+
+Two environment variables help automation and testing:
+
+- `MINFETCH_NO_SETUP=1` skips the first-run setup screen.
+- `MINFETCH_CONFIG=/path/to/file` uses a different config file.
 
 ### Testing logos
 

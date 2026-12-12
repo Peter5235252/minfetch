@@ -53,6 +53,36 @@ logos, and there is no realistic way one person can draw them for every distro.
    URL and copyright holder to `NOTICE`, and add the distro to the list in
    `README.md`.
 
+## Add a report field
+
+Every row is toggled from the setup screen, so a new field needs two matching
+registrations:
+
+1. Add an entry to `all_fields` in `src/main.zig`:
+
+   ```zig
+   .{ .id = "myfield", .label = "My field" },
+   ```
+
+   `id` is what gets written to the config file; `label` is what the report
+   and the setup screen display. Keep the label short (about 10 characters).
+
+2. Add the value in `run`:
+
+   ```zig
+   report.add("My field", value);
+   ```
+
+   The label must match `all_fields` exactly — that is how the saved config
+   filters the row.
+
+3. Read the value directly from `/proc` or `/sys`. No subprocesses.
+
+4. Add the row and its source to the table in `README.md`.
+
+5. Run `zig build test`, then `minfetch --setup` and confirm the new toggle
+   turns the row on and off.
+
 ## Other ways to help
 
 - Add package counting for another package manager (rpm, xbps, nix, ...).
@@ -62,7 +92,8 @@ logos, and there is no realistic way one person can draw them for every distro.
 
 ## Guidelines
 
-- Keep the philosophy: no subprocesses, no config files, no dependencies.
+- Keep the philosophy: no subprocesses, no dependencies, and configuration
+  only through the optional setup screen.
 - Prefer small, focused changes. One distro per pull request is perfect.
 - Run `zig build test` before opening a pull request.
 

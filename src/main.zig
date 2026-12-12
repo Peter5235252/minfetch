@@ -6,7 +6,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-const version = "1.1.0";
+const version = "1.2.0";
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 
@@ -129,21 +129,45 @@ const Report = struct {
 const logos = @import("logos.zig");
 const Logo = logos.Logo;
 
+/// Every selectable logo. `id` is the `/etc/os-release` ID (plus the "tux"
+/// fallback), so `--logo <id>` accepts exactly what this table lists.
+const LogoEntry = struct {
+    id: []const u8,
+    name: []const u8,
+    art: Logo,
+};
+
+const logo_table = [_]LogoEntry{
+    .{ .id = "arch", .name = "Arch Linux", .art = logos.arch },
+    .{ .id = "cachyos", .name = "CachyOS", .art = logos.cachyos },
+    .{ .id = "chimera", .name = "Chimera Linux", .art = logos.chimera },
+    .{ .id = "debian", .name = "Debian", .art = logos.debian },
+    .{ .id = "fedora", .name = "Fedora", .art = logos.fedora },
+    .{ .id = "garuda", .name = "Garuda Linux", .art = logos.garuda },
+    .{ .id = "gentoo", .name = "Gentoo", .art = logos.gentoo },
+    .{ .id = "linuxmint", .name = "Linux Mint", .art = logos.linuxmint },
+    .{ .id = "mx", .name = "MX Linux", .art = logos.mx },
+    .{ .id = "nixos", .name = "NixOS", .art = logos.nixos },
+    .{ .id = "pop", .name = "Pop!_OS", .art = logos.pop },
+    .{ .id = "ubuntu", .name = "Ubuntu", .art = logos.ubuntu },
+    .{ .id = "void", .name = "Void Linux", .art = logos.voidlinux },
+    .{ .id = "tux", .name = "Linux (fallback)", .art = logos.tux },
+};
+
+fn findLogo(id: []const u8) ?LogoEntry {
+    for (logo_table) |entry| {
+        if (eql(entry.id, id)) return entry;
+    }
+    return null;
+}
+
 fn selectLogo(id: []const u8) Logo {
-    if (eql(id, "arch")) return logos.arch;
-    if (eql(id, "cachyos")) return logos.cachyos;
-    if (eql(id, "debian")) return logos.debian;
-    if (eql(id, "ubuntu")) return logos.ubuntu;
-    if (eql(id, "linuxmint")) return logos.linuxmint;
-    if (eql(id, "fedora")) return logos.fedora;
-    if (eql(id, "nixos")) return logos.nixos;
-    if (eql(id, "gentoo")) return logos.gentoo;
-    if (eql(id, "void")) return logos.voidlinux;
-    if (eql(id, "chimera")) return logos.chimera;
-    if (eql(id, "pop")) return logos.pop;
-    if (eql(id, "garuda")) return logos.garuda;
-    if (eql(id, "mx")) return logos.mx;
-    return logos.tux;
+    return if (findLogo(id)) |entry| entry.art else logos.tux;
+}
+
+/// The table ID that will be used for an os-release ID, for --debug.
+fn resolveLogoId(id: []const u8) []const u8 {
+    return if (findLogo(id) != null) id else "tux";
 }
 
 /// Length of a logo line in terminal cells, ignoring ANSI escapes.
@@ -582,7 +606,12 @@ fn printHelp(io: std.Io) !void {
         \\  -v, --version    Show the version
         \\      --no-color   Disable colors
         \\      --no-logo    Hide the distro logo
+        \\      --logo <id>  Force a logo by ID, or "none" to hide it
+        \\      --list-logos List the available logo IDs
+        \\      --test-logos Print every logo once for inspection
+        \\      --debug      Show detected values on stderr
         \\
+        \\The logo ID is the ID= field from /etc/os-release, or "tux".
         \\minfetch reads /proc and /sys directly. No config, no daemon,
         \\no dependencies.
         \\
@@ -613,12 +642,75 @@ fn printError(io: std.Io, message: []const u8, arg: ?[]const u8) void {
     w.flush() catch {};
 }
 
+// ── Debug tools ──────────────────────────────────────────────────────────────
+
+/// `--list-logos`: every ID accepted by `--logo`.
+fn printLogoList(io: std.Io) !void {
+    var buf: [4096]u8 = undefined;
+    var fw = std.Io.File.stdout().writerStreaming(io, &buf);
+    const w = &fw.interface;
+    try w.writeAll("Supported logos (pass an ID to --logo):\n");
+    for (logo_table) |entry| {
+        try w.print("  {s:<10} {s}\n", .{ entry.id, entry.name });
+    }
+    try w.flush();
+}
+
+/// `--test-logos`: print every logo art once, in order, for eyeballing.
+fn printAllLogos(io: std.Io, palette: Palette) !void {
+    var out_buf: [8192]u8 = undefined;
+    var fw = std.Io.File.stdout().writerStreaming(io, &out_buf);
+    const w = &fw.interface;
+    const accent = palette.accent orelse "";
+    const reset = palette.reset();
+    const colors_on = palette.accent != null;
+
+    for (logo_table) |entry| {
+        try w.print("{s}{s} ({s}){s}\n", .{ accent, entry.name, entry.id, reset });
+        for (entry.art.lines) |line| {
+            try writeLogoLine(w, line, colors_on);
+            try w.writeAll("\n");
+        }
+        try w.print("{s}\n", .{reset});
+    }
+    try w.flush();
+}
+
+/// `--debug`: explain what was detected, on stderr, without touching the report.
+fn printDebug(
+    io: std.Io,
+    os: OsInfo,
+    logo_id: []const u8,
+    tty: bool,
+    no_color_flag: bool,
+    no_color_env: bool,
+    color_on: bool,
+) void {
+    var buf: [1024]u8 = undefined;
+    var fw = std.Io.File.stderr().writerStreaming(io, &buf);
+    const w = &fw.interface;
+    w.writeAll("minfetch debug\n") catch {};
+    w.print("  os-release ID : \"{s}\"\n", .{os.id}) catch {};
+    w.print("  PRETTY_NAME   : \"{s}\"\n", .{os.pretty}) catch {};
+    w.print("  ANSI_COLOR    : \"{s}\"\n", .{os.ansi}) catch {};
+    w.print("  logo          : {s}\n", .{logo_id}) catch {};
+    w.print("  stdout is tty : {}\n", .{tty}) catch {};
+    w.print("  --no-color    : {}\n", .{no_color_flag}) catch {};
+    w.print("  NO_COLOR set  : {}\n", .{no_color_env}) catch {};
+    w.print("  colors on     : {}\n", .{color_on}) catch {};
+    w.flush() catch {};
+}
+
 fn run(init: std.process.Init) !u8 {
     const io = init.io;
     const alloc = init.arena.allocator();
 
     var no_color = false;
     var no_logo = false;
+    var list_logos = false;
+    var test_logos = false;
+    var debug = false;
+    var logo_override: ?[]const u8 = null;
 
     var args = init.minimal.args.iterate();
     _ = args.next();
@@ -633,16 +725,54 @@ fn run(init: std.process.Init) !u8 {
             no_color = true;
         } else if (eql(arg, "--no-logo")) {
             no_logo = true;
+        } else if (eql(arg, "--list-logos")) {
+            list_logos = true;
+        } else if (eql(arg, "--test-logos")) {
+            test_logos = true;
+        } else if (eql(arg, "--debug")) {
+            debug = true;
+        } else if (eql(arg, "--logo")) {
+            logo_override = args.next() orelse {
+                printError(io, "missing value for --logo", null);
+                return 1;
+            };
+        } else if (std.mem.startsWith(u8, arg, "--logo=")) {
+            logo_override = arg["--logo=".len..];
         } else {
             printError(io, "unknown argument", arg);
             return 1;
         }
     }
 
+    if (list_logos) {
+        try printLogoList(io);
+        return 0;
+    }
+
+    if (logo_override) |override| {
+        if (eql(override, "none")) {
+            no_logo = true;
+        } else if (findLogo(override) == null) {
+            printError(io, "unknown logo (try --list-logos)", override);
+            return 1;
+        }
+    }
+
     const os = readOsInfo(io, alloc);
     const is_tty = std.Io.File.stdout().isTty(io) catch false;
-    const color_on = is_tty and !no_color and envValue(init, "NO_COLOR") == null;
+    const no_color_env = envValue(init, "NO_COLOR") != null;
+    const color_on = is_tty and !no_color and !no_color_env;
     const palette = Palette{ .accent = if (color_on) try makeAccent(alloc, os.ansi) else null };
+    const logo_id = if (logo_override) |override| override else resolveLogoId(os.id);
+
+    if (debug) {
+        printDebug(io, os, if (no_logo) "none" else logo_id, is_tty, no_color, no_color_env, color_on);
+    }
+
+    if (test_logos) {
+        try printAllLogos(io, palette);
+        return 0;
+    }
 
     var report = Report{};
 
@@ -740,7 +870,7 @@ fn run(init: std.process.Init) !u8 {
         report.add("Disk", value);
     }
 
-    const logo = if (no_logo) Logo{ .lines = &.{} } else selectLogo(os.id);
+    const logo = if (no_logo) Logo{ .lines = &.{} } else selectLogo(logo_id);
     try render(io, alloc, init, &report, logo, palette);
     return 0;
 }
@@ -760,4 +890,34 @@ test "formatUptime" {
     var buf: [48]u8 = undefined;
     try std.testing.expectEqualStrings("1d 2h 3m", formatUptime(&buf, 86_400 + 2 * 3_600 + 3 * 60));
     try std.testing.expectEqualStrings("5m", formatUptime(&buf, 300));
+}
+
+test "logo table is well formed" {
+    for (logo_table, 0..) |entry, i| {
+        try std.testing.expect(entry.id.len > 0);
+        try std.testing.expect(entry.name.len > 0);
+        try std.testing.expect(entry.art.lines.len > 0);
+        for (logo_table[i + 1 ..]) |other| {
+            try std.testing.expect(!eql(entry.id, other.id));
+        }
+    }
+}
+
+test "logo lookup and fallback" {
+    try std.testing.expect(findLogo("cachyos") != null);
+    try std.testing.expect(findLogo("void") != null);
+    try std.testing.expect(findLogo("nope") == null);
+
+    try std.testing.expectEqualStrings("arch", resolveLogoId("arch"));
+    try std.testing.expectEqualStrings("tux", resolveLogoId("plan9"));
+
+    try std.testing.expectEqual(logos.arch.lines.len, selectLogo("arch").lines.len);
+    try std.testing.expectEqual(logos.tux.lines.len, selectLogo("plan9").lines.len);
+}
+
+test "visibleLen ignores ANSI escapes" {
+    try std.testing.expectEqual(@as(usize, 3), visibleLen("\x1b[38;5;6mabc"));
+    try std.testing.expectEqual(@as(usize, 3), visibleLen("a\x1b[1;31mb\x1b[0mc"));
+    try std.testing.expectEqual(@as(usize, 0), visibleLen("\x1b[0m"));
+    try std.testing.expectEqual(@as(usize, 1), visibleLen("─"));
 }

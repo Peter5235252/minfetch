@@ -85,10 +85,35 @@ minfetch [options]
   -v, --version    Show the version
       --no-color   Disable colors
       --no-logo    Hide the distro logo
+      --logo <id>  Force a logo by ID, or "none" to hide it
+      --list-logos List the available logo IDs
+      --test-logos Print every logo once for inspection
+      --debug      Show detected values on stderr
 ```
 
 Colors are disabled automatically when stdout is not a terminal, or when
 `NO_COLOR` is set.
+
+### Testing logos
+
+To see every bundled logo, without needing those distros installed:
+
+```sh
+minfetch --test-logos            # all logos, colored
+minfetch --test-logos --no-color # same, plain
+minfetch --logo ubuntu           # preview one logo on your own machine
+minfetch --logo=none             # hide the logo
+minfetch --list-logos            # which IDs can be forced
+```
+
+To check why a particular logo was chosen, ask for the detection details:
+
+```sh
+minfetch --debug
+```
+
+`--debug` writes the `os-release` ID, `ANSI_COLOR`, chosen logo and color state
+to stderr, leaving the normal report on stdout untouched.
 
 ## What it shows
 

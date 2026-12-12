@@ -25,25 +25,28 @@ logos, and there is no realistic way one person can draw them for every distro.
    - Keep art at a reasonable width. The info column starts after the widest
      logo line, so very wide art needs a wide terminal.
 
-2. **Map the distro ID** in `selectLogo` in `src/main.zig`:
+2. **Register the distro** in the `logo_table` in `src/main.zig`:
 
    ```zig
-   if (eql(id, "mydistro")) return logos.mydistro;
+   .{ .id = "mydistro", .name = "My Distro", .art = logos.mydistro },
    ```
 
    The ID is the `ID=` field from `/etc/os-release` (check it with
-   `grep ^ID= /etc/os-release`). No other detection is needed.
+   `grep ^ID= /etc/os-release`). No other detection is needed. The table is
+   also what `--list-logos` prints.
 
 3. **Test it**:
 
    ```sh
-   zig build run --release=fast
-   ./zig-out/bin/minfetch --no-color
-   script -qc './zig-out/bin/minfetch' /dev/null   # check the colors
+   zig build run --release=fast -- --logo mydistro
+   ./zig-out/bin/minfetch --logo mydistro --no-color
+   ./zig-out/bin/minfetch --test-logos          # every logo, colored
+   ./zig-out/bin/minfetch --debug --logo mydistro
    ```
 
    Make sure the columns line up, the art is not cut off, and nothing leaks
-   color into the info column.
+   color into the info column. `--test-logos` renders the whole set, so a
+   broken logo is easy to spot before opening a pull request.
 
 4. **Credit the source.** Do not submit art you did not create or that is not
    MIT-compatible. If the logo comes from another project, add the project,

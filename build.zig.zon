@@ -1,6 +1,6 @@
 .{
     .name = .minfetch,
-    .version = "1.0.0",
+    .version = "1.1.0",
     .fingerprint = 0x46d799414354e8e3,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},
@@ -9,6 +9,8 @@
         "build.zig.zon",
         "src",
         "LICENSE",
+        "NOTICE",
+        "CONTRIBUTING.md",
         "README.md",
     },
 }

@@ -7,43 +7,51 @@ no dependencies, no shelling out — it reads `/proc` and `/sys` directly,
 prints, and exits in about **3 ms**.
 
 ```
-    ▄▄       csemanpeter@cachyos-desktop
-   ▄██▄      ───────────────────────────
-  ▄████▄     OS         CachyOS
- ▄██████▄    Host       Hyrican PC H310M-R R2.0
-▄████████▄   Kernel     7.3.8-1-cachyos x86_64
-             Uptime     14h 9m
-             Packages   1472 (pacman)
-             Shell      fish
-             Desktop    KDE
-             Terminal   konsole
-             Display    1920x1080
-             CPU        Intel(R) Core(TM) i5-8500 (6) @ 4.10 GHz
-             GPU        NVIDIA Corporation TU116 [GeForce GTX 1660 SUPER]
-             Memory     6.4 GiB / 15.5 GiB (41%)
-             Swap       1.8 GiB / 15.5 GiB
-             Disk       279.3 GiB / 464.4 GiB (63%)
+           .-------------------------:                   csemanpeter@cachyos-desktop
+          .+=========================.                   ───────────────────────────
+         :++===++==================-       :++-          OS         CachyOS
+        :*++====+++++=============-        .==:          Host       Hyrican PC H310M-R R2.0
+       -*+++=====+***++==========:                       Kernel     7.3.8-1-cachyos x86_64
+      =*++++========------------:                        Uptime     14h 15m
+     =*+++++=====-                     ...               Packages   1472 (pacman)
+   .+*+++++=-===:                    .=+++=:             Shell      fish
+  :++++=====-==:                     -*****+             Desktop    KDE
+ :++========-=.                      .=+**+.             Terminal   konsole
+.+==========-.                          .                Display    1920x1080
+ :+++++++====-                                .--==-.    CPU        Intel(R) Core(TM) i5-8500 (6) @ 4.10 GHz
+  :++==========.                             :+++++++:   GPU        NVIDIA Corporation TU116 [GeForce GTX 1660 SUPER]
+   .-===========.                            =*****+*+   Memory     6.7 GiB / 15.5 GiB (43%)
+    .-===========:                           .+*****+:   Swap       1.7 GiB / 15.5 GiB
+      -=======++++:::::::::::::::::::::::::-:  .---:     Disk       279.3 GiB / 464.4 GiB (63%)
+       :======++++====+++******************=.
+        :=====+++==========++++++++++++++*-
+         .====++==============++++++++++*-
+          .===+==================+++++++:
+           .-=======================+++:
+             ..........................
 ```
 
 ## Philosophy
 
-- **One source file.** No modules, no plugins, no themes, no config.
 - **No subprocesses.** Everything comes from `/proc`, `/sys` and a single
   `statfs` call. No `lspci`, `df` or `uname` forks.
-- **No dependencies.** A static, stripped binary well under half a megabyte.
-- **Any distro.** The distro name, color and package count are detected at
-  runtime. Nothing is compiled in for a specific system.
+- **No dependencies.** A static, stripped binary of well under a megabyte.
+- **No config.** Colors come from `/etc/os-release`; the logo is picked by
+  distro ID. There is nothing to configure and nothing to theme.
 - **Honest.** If something cannot be read, the line is simply omitted.
+- **Small source.** Three files: `main.zig`, `logos.zig`, `build.zig`.
 
-## What it shows
+## Supported distros
 
-OS, host, kernel, uptime, packages, shell, desktop, terminal, display,
-CPU, GPU, memory, swap and root-disk usage.
+Colored, full-size ASCII logos are included for:
 
-Distro logos are built in for the Arch, Debian, Fedora, openSUSE, Gentoo,
-NixOS, Alpine and Void families, with a generic fallback. The accent color
-comes from `ANSI_COLOR` in `/etc/os-release`, so every distro is colored
-correctly by default.
+**Arch Linux** · **CachyOS** · **Chimera Linux** · **Debian** · **Fedora** ·
+**Garuda Linux** · **Gentoo** · **Linux Mint** · **MX Linux** · **NixOS** ·
+**Pop!_OS** · **Ubuntu** · **Void Linux**
+
+Anything else gets a generic Tux logo. Adding a distro only takes a few lines —
+see [CONTRIBUTING.md](CONTRIBUTING.md). New logos are very welcome: covering
+every distro out there is a community effort, not a one-person job.
 
 ## Build
 
@@ -82,7 +90,10 @@ minfetch [options]
 Colors are disabled automatically when stdout is not a terminal, or when
 `NO_COLOR` is set.
 
-## How it works
+## What it shows
+
+OS, host, kernel, uptime, packages, shell, desktop, terminal, display,
+CPU, GPU, memory, swap and root-disk usage.
 
 | Line     | Source                                                        |
 |----------|---------------------------------------------------------------|
@@ -100,6 +111,18 @@ Colors are disabled automatically when stdout is not a terminal, or when
 | Memory   | `/proc/meminfo`                                               |
 | Disk     | `statfs("/")`                                                 |
 
+## Credits
+
+The distro ASCII art is adapted from [neofetch](https://github.com/dylanaraps/neofetch)
+and [fastfetch](https://github.com/fastfetch-cli/fastfetch), both MIT licensed.
+See [NOTICE](NOTICE) for the full attribution and license text.
+
+## Contributing
+
+Bug reports, new distro IDs and especially new ASCII logos are welcome.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) — adding a distro is a small,
+self-contained change.
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

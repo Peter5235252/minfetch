@@ -6,7 +6,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-const version = "1.0.0";
+const version = "1.1.0";
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 
@@ -124,108 +124,69 @@ const Report = struct {
 };
 
 // ── Logos ────────────────────────────────────────────────────────────────────
-// Deliberately small and blocky: five lines, no external data files.
+// Full-size, colored distro art lives in logos.zig. Add new distros there.
 
-const Logo = struct {
-    lines: []const []const u8,
-};
-
-const arch_logo = Logo{ .lines = &.{
-    "    ▄▄",
-    "   ▄██▄",
-    "  ▄████▄",
-    " ▄██████▄",
-    "▄████████▄",
-} };
-
-const debian_logo = Logo{ .lines = &.{
-    "  ▄▄▄▄▄",
-    " ██▀▀▀▀",
-    " ██▄▄▄",
-    "  ▀▀▀██▄",
-    " ▄▄▄▄██▀",
-} };
-
-const fedora_logo = Logo{ .lines = &.{
-    " ▄▄▄▄▄▄▄",
-    " ██▀▀▀▀▀",
-    " ██▄▄▄▄",
-    " ██▀▀▀",
-    " ██",
-} };
-
-const suse_logo = Logo{ .lines = &.{
-    " ▄▄▄▄▄▄",
-    " ██▀▀▀▀",
-    " ▀▀▀▀▀█▄",
-    " ▄▄▄▄▄██",
-    " ▀▀▀▀▀▀",
-} };
-
-const gentoo_logo = Logo{ .lines = &.{
-    "   ▄▄",
-    "  ▄██▄",
-    " ▄████▄",
-    "  ▀██▀",
-    "   ▀▀",
-} };
-
-const nixos_logo = Logo{ .lines = &.{
-    "  ▄ ▄ ▄",
-    "   ███",
-    "  █████",
-    "   ███",
-    "  ▀ ▀ ▀",
-} };
-
-const alpine_logo = Logo{ .lines = &.{
-    "   ▄",
-    "  ▄█▄",
-    " ▄███▄",
-    "▄█████▄",
-    "▀▀▀▀▀▀▀",
-} };
-
-const void_logo = Logo{ .lines = &.{
-    "  ▄▄▄▄",
-    " ██████",
-    " ██  ██",
-    " ██████",
-    "  ▀▀▀▀",
-} };
-
-const tux_logo = Logo{ .lines = &.{
-    "  ▄▄▄▄▄",
-    " ███████",
-    " ██▀▄▀██",
-    " ███████",
-    "  ▀▀▀▀▀",
-} };
+const logos = @import("logos.zig");
+const Logo = logos.Logo;
 
 fn selectLogo(id: []const u8) Logo {
-    const arch_family = [_][]const u8{ "arch", "cachyos", "manjaro", "endeavouros", "garuda", "artix", "arcolinux" };
-    const debian_family = [_][]const u8{ "debian", "ubuntu", "linuxmint", "pop", "kali", "raspbian", "elementary", "zorin", "neon", "deepin", "devuan" };
-    const fedora_family = [_][]const u8{ "fedora", "rhel", "centos", "rocky", "almalinux", "nobara", "bazzite" };
-    const suse_family = [_][]const u8{ "opensuse", "opensuse-leap", "opensuse-tumbleweed", "sles", "suse" };
+    if (eql(id, "arch")) return logos.arch;
+    if (eql(id, "cachyos")) return logos.cachyos;
+    if (eql(id, "debian")) return logos.debian;
+    if (eql(id, "ubuntu")) return logos.ubuntu;
+    if (eql(id, "linuxmint")) return logos.linuxmint;
+    if (eql(id, "fedora")) return logos.fedora;
+    if (eql(id, "nixos")) return logos.nixos;
+    if (eql(id, "gentoo")) return logos.gentoo;
+    if (eql(id, "void")) return logos.voidlinux;
+    if (eql(id, "chimera")) return logos.chimera;
+    if (eql(id, "pop")) return logos.pop;
+    if (eql(id, "garuda")) return logos.garuda;
+    if (eql(id, "mx")) return logos.mx;
+    return logos.tux;
+}
 
-    for (arch_family) |name| if (eql(id, name)) return arch_logo;
-    for (debian_family) |name| if (eql(id, name)) return debian_logo;
-    for (fedora_family) |name| if (eql(id, name)) return fedora_logo;
-    for (suse_family) |name| if (eql(id, name)) return suse_logo;
-    if (eql(id, "gentoo") or eql(id, "funtoo")) return gentoo_logo;
-    if (eql(id, "nixos")) return nixos_logo;
-    if (eql(id, "alpine") or eql(id, "postmarketos")) return alpine_logo;
-    if (eql(id, "void")) return void_logo;
-    return tux_logo;
+/// Length of a logo line in terminal cells, ignoring ANSI escapes.
+fn visibleLen(line: []const u8) usize {
+    var i: usize = 0;
+    var cells: usize = 0;
+    while (i < line.len) {
+        if (line[i] == 0x1b and i + 1 < line.len and line[i + 1] == '[') {
+            i += 2;
+            while (i < line.len and !(line[i] >= 0x40 and line[i] <= 0x7e)) i += 1;
+            if (i < line.len) i += 1;
+            continue;
+        }
+        if ((line[i] & 0xc0) != 0x80) cells += 1;
+        i += 1;
+    }
+    return cells;
 }
 
 fn logoWidth(logo: Logo) usize {
     var width: usize = 0;
-    for (logo.lines) |line| {
-        const count = std.unicode.utf8CountCodepoints(line) catch line.len;
-        width = @max(width, count);
-    }
+    for (logo.lines) |line| width = @max(width, visibleLen(line));
     return width;
+}
+
+/// Write a logo line, keeping its own colors or stripping them.
+fn writeLogoLine(w: *std.Io.Writer, line: []const u8, colors_on: bool) !void {
+    if (colors_on) {
+        try w.writeAll(line);
+        return;
+    }
+    var i: usize = 0;
+    while (i < line.len) {
+        if (line[i] == 0x1b and i + 1 < line.len and line[i + 1] == '[') {
+            i += 2;
+            while (i < line.len and !(line[i] >= 0x40 and line[i] <= 0x7e)) i += 1;
+            if (i < line.len) i += 1;
+            continue;
+        }
+        const start = i;
+        while (i < line.len and line[i] != 0x1b) i += 1;
+        try w.writeAll(line[start..i]);
+    }
 }
 
 // ── System data ──────────────────────────────────────────────────────────────
@@ -577,9 +538,8 @@ fn render(
         if (logo.lines.len != 0) {
             if (i < logo.lines.len) {
                 const line = logo.lines[i];
-                try w.print("{s}{s}{s}", .{ accent, line, reset });
-                const count = std.unicode.utf8CountCodepoints(line) catch line.len;
-                var pad = logo_width - count;
+                try writeLogoLine(w, line, palette.accent != null);
+                var pad = logo_width - visibleLen(line);
                 while (pad > 0) : (pad -= 1) try w.writeAll(" ");
             } else {
                 var pad = logo_width;
@@ -602,7 +562,7 @@ fn render(
             while (pad > 0) : (pad -= 1) try w.writeAll(" ");
             try w.print("{s}\n", .{line.value});
         } else {
-            try w.writeAll("\n");
+            try w.print("{s}\n", .{reset});
         }
     }
 

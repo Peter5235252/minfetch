@@ -1,0 +1,803 @@
+//! minfetch — a tiny, fast system information tool.
+//!
+//! Philosophy: read /proc and /sys directly, print, exit.
+//! No config files, no daemon, no dependencies, no shelling out.
+
+const std = @import("std");
+const builtin = @import("builtin");
+
+const version = "1.0.0";
+
+// ── Small helpers ────────────────────────────────────────────────────────────
+
+fn eql(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, a, b);
+}
+
+fn trim(s: []const u8) []const u8 {
+    return std.mem.trim(u8, s, " \t\r\n");
+}
+
+/// Read a whole file from /proc or /sys. Returns null on any error.
+///
+/// procfs reports a size of 0, so this streams instead of trusting stat().
+fn readFile(io: std.Io, alloc: std.mem.Allocator, path: []const u8) ?[]u8 {
+    var file = std.Io.Dir.cwd().openFile(io, path, .{}) catch return null;
+    defer file.close(io);
+    var buf: [4096]u8 = undefined;
+    var reader = file.readerStreaming(io, &buf);
+    return reader.interface.allocRemaining(alloc, .limited(8 << 20)) catch null;
+}
+
+/// Read a small file and trim its trailing whitespace.
+fn readLine(io: std.Io, alloc: std.mem.Allocator, path: []const u8) ?[]const u8 {
+    const data = readFile(io, alloc, path) orelse return null;
+    return std.mem.trimEnd(u8, data, " \t\r\n");
+}
+
+fn findField(data: []const u8, comptime key: []const u8) ?[]const u8 {
+    var it = std.mem.splitScalar(u8, data, '\n');
+    while (it.next()) |line| {
+        if (!std.mem.startsWith(u8, line, key ++ "=")) continue;
+        var value = std.mem.trim(u8, line[key.len + 1 ..], " \t\r");
+        if (value.len >= 2 and value[0] == '"' and value[value.len - 1] == '"') {
+            value = value[1 .. value.len - 1];
+        }
+        return value;
+    }
+    return null;
+}
+
+fn humanSize(buf: []u8, bytes: u64) []const u8 {
+    const units = [_]struct { name: []const u8, size: u64 }{
+        .{ .name = "GiB", .size = 1 << 30 },
+        .{ .name = "MiB", .size = 1 << 20 },
+        .{ .name = "KiB", .size = 1 << 10 },
+    };
+    for (units) |u| {
+        if (bytes < u.size) continue;
+        const whole = bytes / u.size;
+        const tenths = (bytes % u.size) * 10 / u.size;
+        if (tenths == 0)
+            return std.fmt.bufPrint(buf, "{d} {s}", .{ whole, u.name }) catch "?";
+        return std.fmt.bufPrint(buf, "{d}.{d} {s}", .{ whole, tenths, u.name }) catch "?";
+    }
+    return std.fmt.bufPrint(buf, "{d} B", .{bytes}) catch "?";
+}
+
+fn percent(used: u64, total: u64) u64 {
+    if (total == 0) return 0;
+    return used * 100 / total;
+}
+
+fn formatUptime(buf: []u8, secs: u64) []const u8 {
+    const days = secs / 86_400;
+    const hours = secs % 86_400 / 3_600;
+    const mins = secs % 3_600 / 60;
+    if (days > 0)
+        return std.fmt.bufPrint(buf, "{d}d {d}h {d}m", .{ days, hours, mins }) catch "?";
+    if (hours > 0)
+        return std.fmt.bufPrint(buf, "{d}h {d}m", .{ hours, mins }) catch "?";
+    if (mins > 0)
+        return std.fmt.bufPrint(buf, "{d}m", .{mins}) catch "?";
+    return "<1m";
+}
+
+// ── Output ───────────────────────────────────────────────────────────────────
+
+const Palette = struct {
+    /// Escape sequence that starts the accent style, e.g. "\x1b[1;36m".
+    accent: ?[]const u8,
+
+    fn reset(self: Palette) []const u8 {
+        return if (self.accent != null) "\x1b[0m" else "";
+    }
+};
+
+fn makeAccent(alloc: std.mem.Allocator, raw: []const u8) ![]const u8 {
+    var color = trim(raw);
+    // Some distros write "0;34"; the leading reset would cancel our bold.
+    if (std.mem.startsWith(u8, color, "0;")) color = color[2..];
+    for (color) |c| {
+        if (!std.ascii.isDigit(c) and c != ';') color = "36";
+    }
+    if (color.len == 0) color = "36";
+    if (std.mem.startsWith(u8, color, "1;"))
+        return std.fmt.allocPrint(alloc, "\x1b[{s}m", .{color});
+    return std.fmt.allocPrint(alloc, "\x1b[1;{s}m", .{color});
+}
+
+const Line = struct {
+    key: []const u8,
+    value: []const u8,
+};
+
+const Report = struct {
+    lines: [24]Line = undefined,
+    len: usize = 0,
+
+    fn add(self: *Report, key: []const u8, value: []const u8) void {
+        if (self.len >= self.lines.len) return;
+        self.lines[self.len] = .{ .key = key, .value = value };
+        self.len += 1;
+    }
+};
+
+// ── Logos ────────────────────────────────────────────────────────────────────
+// Deliberately small and blocky: five lines, no external data files.
+
+const Logo = struct {
+    lines: []const []const u8,
+};
+
+const arch_logo = Logo{ .lines = &.{
+    "    ▄▄",
+    "   ▄██▄",
+    "  ▄████▄",
+    " ▄██████▄",
+    "▄████████▄",
+} };
+
+const debian_logo = Logo{ .lines = &.{
+    "  ▄▄▄▄▄",
+    " ██▀▀▀▀",
+    " ██▄▄▄",
+    "  ▀▀▀██▄",
+    " ▄▄▄▄██▀",
+} };
+
+const fedora_logo = Logo{ .lines = &.{
+    " ▄▄▄▄▄▄▄",
+    " ██▀▀▀▀▀",
+    " ██▄▄▄▄",
+    " ██▀▀▀",
+    " ██",
+} };
+
+const suse_logo = Logo{ .lines = &.{
+    " ▄▄▄▄▄▄",
+    " ██▀▀▀▀",
+    " ▀▀▀▀▀█▄",
+    " ▄▄▄▄▄██",
+    " ▀▀▀▀▀▀",
+} };
+
+const gentoo_logo = Logo{ .lines = &.{
+    "   ▄▄",
+    "  ▄██▄",
+    " ▄████▄",
+    "  ▀██▀",
+    "   ▀▀",
+} };
+
+const nixos_logo = Logo{ .lines = &.{
+    "  ▄ ▄ ▄",
+    "   ███",
+    "  █████",
+    "   ███",
+    "  ▀ ▀ ▀",
+} };
+
+const alpine_logo = Logo{ .lines = &.{
+    "   ▄",
+    "  ▄█▄",
+    " ▄███▄",
+    "▄█████▄",
+    "▀▀▀▀▀▀▀",
+} };
+
+const void_logo = Logo{ .lines = &.{
+    "  ▄▄▄▄",
+    " ██████",
+    " ██  ██",
+    " ██████",
+    "  ▀▀▀▀",
+} };
+
+const tux_logo = Logo{ .lines = &.{
+    "  ▄▄▄▄▄",
+    " ███████",
+    " ██▀▄▀██",
+    " ███████",
+    "  ▀▀▀▀▀",
+} };
+
+fn selectLogo(id: []const u8) Logo {
+    const arch_family = [_][]const u8{ "arch", "cachyos", "manjaro", "endeavouros", "garuda", "artix", "arcolinux" };
+    const debian_family = [_][]const u8{ "debian", "ubuntu", "linuxmint", "pop", "kali", "raspbian", "elementary", "zorin", "neon", "deepin", "devuan" };
+    const fedora_family = [_][]const u8{ "fedora", "rhel", "centos", "rocky", "almalinux", "nobara", "bazzite" };
+    const suse_family = [_][]const u8{ "opensuse", "opensuse-leap", "opensuse-tumbleweed", "sles", "suse" };
+
+    for (arch_family) |name| if (eql(id, name)) return arch_logo;
+    for (debian_family) |name| if (eql(id, name)) return debian_logo;
+    for (fedora_family) |name| if (eql(id, name)) return fedora_logo;
+    for (suse_family) |name| if (eql(id, name)) return suse_logo;
+    if (eql(id, "gentoo") or eql(id, "funtoo")) return gentoo_logo;
+    if (eql(id, "nixos")) return nixos_logo;
+    if (eql(id, "alpine") or eql(id, "postmarketos")) return alpine_logo;
+    if (eql(id, "void")) return void_logo;
+    return tux_logo;
+}
+
+fn logoWidth(logo: Logo) usize {
+    var width: usize = 0;
+    for (logo.lines) |line| {
+        const count = std.unicode.utf8CountCodepoints(line) catch line.len;
+        width = @max(width, count);
+    }
+    return width;
+}
+
+// ── System data ──────────────────────────────────────────────────────────────
+
+const OsInfo = struct {
+    id: []const u8 = "",
+    pretty: []const u8 = "Linux",
+    ansi: []const u8 = "36",
+};
+
+fn readOsInfo(io: std.Io, alloc: std.mem.Allocator) OsInfo {
+    const data = readFile(io, alloc, "/etc/os-release") orelse
+        readFile(io, alloc, "/usr/lib/os-release") orelse return .{};
+    return .{
+        .id = findField(data, "ID") orelse "",
+        .pretty = findField(data, "PRETTY_NAME") orelse "Linux",
+        .ansi = findField(data, "ANSI_COLOR") orelse "36",
+    };
+}
+
+const CpuInfo = struct {
+    model: []const u8 = "Unknown CPU",
+    threads: u64 = 0,
+    max_khz: u64 = 0,
+};
+
+fn readCpuInfo(io: std.Io, alloc: std.mem.Allocator) CpuInfo {
+    var info = CpuInfo{};
+    const data = readFile(io, alloc, "/proc/cpuinfo") orelse return info;
+
+    var it = std.mem.splitScalar(u8, data, '\n');
+    while (it.next()) |line| {
+        if (std.mem.startsWith(u8, line, "processor")) info.threads += 1;
+        if (std.mem.startsWith(u8, line, "model name")) {
+            if (std.mem.indexOfScalar(u8, line, ':')) |colon| {
+                info.model = std.mem.trim(u8, line[colon + 1 ..], " \t");
+            }
+        }
+    }
+
+    if (readLine(io, alloc, "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")) |freq| {
+        info.max_khz = std.fmt.parseInt(u64, trim(freq), 10) catch 0;
+    }
+
+    // "Intel(R) Core(TM) i5-8500 CPU @ 3.00GHz" -> "Intel(R) Core(TM) i5-8500"
+    // The advertised base clock is redundant next to the real max clock.
+    if (std.mem.indexOf(u8, info.model, " @ ")) |at| {
+        info.model = std.mem.trimEnd(u8, info.model[0..at], " ");
+    }
+    if (std.mem.endsWith(u8, info.model, " CPU")) {
+        info.model = info.model[0 .. info.model.len - 4];
+    }
+    return info;
+}
+
+const MemInfo = struct {
+    total: u64 = 0,
+    available: u64 = 0,
+    swap_total: u64 = 0,
+    swap_free: u64 = 0,
+};
+
+fn memValue(data: []const u8, comptime key: []const u8) ?u64 {
+    var it = std.mem.splitScalar(u8, data, '\n');
+    while (it.next()) |line| {
+        if (!std.mem.startsWith(u8, line, key ++ ":")) continue;
+        const rest = trim(line[key.len + 1 ..]);
+        const end = std.mem.indexOfScalar(u8, rest, ' ') orelse rest.len;
+        return std.fmt.parseInt(u64, rest[0..end], 10) catch null;
+    }
+    return null;
+}
+
+fn readMemInfo(io: std.Io, alloc: std.mem.Allocator) ?MemInfo {
+    const data = readFile(io, alloc, "/proc/meminfo") orelse return null;
+    var info = MemInfo{
+        .total = (memValue(data, "MemTotal") orelse return null) * 1024,
+        .available = (memValue(data, "MemAvailable") orelse 0) * 1024,
+        .swap_total = (memValue(data, "SwapTotal") orelse 0) * 1024,
+        .swap_free = (memValue(data, "SwapFree") orelse 0) * 1024,
+    };
+    if (info.available > info.total) info.available = info.total;
+    return info;
+}
+
+const PciNames = struct {
+    vendor: ?[]const u8 = null,
+    device: ?[]const u8 = null,
+};
+
+fn parseHexId(s: []const u8) ?u16 {
+    var v = trim(s);
+    if (std.mem.startsWith(u8, v, "0x")) v = v[2..];
+    if (v.len < 4) return null;
+    return std.fmt.parseInt(u16, v[0..4], 16) catch null;
+}
+
+fn lookupPci(ids: []const u8, vendor: u16, device: u16) PciNames {
+    var result = PciNames{};
+    var in_vendor = false;
+    var it = std.mem.splitScalar(u8, ids, '\n');
+    while (it.next()) |line| {
+        if (line.len == 0 or line[0] == '#') continue;
+        if (line[0] == '\t') {
+            if (!in_vendor or line.len < 7) continue;
+            const id = parseHexId(line[1..5]) orelse continue;
+            if (id != device) continue;
+            result.device = trim(line[5..]);
+            break;
+        }
+        if (in_vendor) break;
+        if (line.len < 7) continue;
+        if (parseHexId(line[0..4])) |id| {
+            if (id != vendor) continue;
+            in_vendor = true;
+            result.vendor = trim(line[5..]);
+        }
+    }
+    return result;
+}
+
+fn fallbackVendor(id: u16) ?[]const u8 {
+    return switch (id) {
+        0x10de => "NVIDIA",
+        0x1002 => "AMD",
+        0x8086 => "Intel",
+        0x1af4 => "Red Hat",
+        0x1b36 => "Red Hat",
+        0x15ad => "VMware",
+        0x1234 => "QEMU",
+        0x1414 => "Microsoft",
+        else => null,
+    };
+}
+
+fn readGpuNames(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
+    var dir = std.Io.Dir.openDirAbsolute(io, "/sys/class/drm", .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+
+    var ids_data: ?[]u8 = null;
+    const ids_paths = [_][]const u8{
+        "/usr/share/hwdata/pci.ids",
+        "/usr/share/misc/pci.ids",
+        "/usr/share/pci.ids",
+    };
+    for (ids_paths) |path| {
+        ids_data = readFile(io, alloc, path);
+        if (ids_data != null) break;
+    }
+
+    var names: [8][]const u8 = undefined;
+    var count: usize = 0;
+
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (!std.mem.startsWith(u8, entry.name, "card")) continue;
+        if (entry.name.len < 5 or !std.ascii.isDigit(entry.name[4])) continue;
+        if (std.mem.indexOfScalar(u8, entry.name, '-') != null) continue;
+        if (count >= names.len) break;
+
+        const vendor_path = std.fmt.allocPrint(alloc, "/sys/class/drm/{s}/device/vendor", .{entry.name}) catch continue;
+        const device_path = std.fmt.allocPrint(alloc, "/sys/class/drm/{s}/device/device", .{entry.name}) catch continue;
+        const vendor = parseHexId(readLine(io, alloc, vendor_path) orelse continue) orelse continue;
+        const device = parseHexId(readLine(io, alloc, device_path) orelse continue) orelse continue;
+
+        const pci = if (ids_data) |ids| lookupPci(ids, vendor, device) else PciNames{};
+        const vendor_name = pci.vendor orelse fallbackVendor(vendor);
+
+        var name: []const u8 = undefined;
+        if (pci.device) |dev_name| {
+            if (vendor_name) |ven_name| {
+                if (!std.mem.startsWith(u8, dev_name, ven_name))
+                    name = std.fmt.allocPrint(alloc, "{s} {s}", .{ ven_name, dev_name }) catch dev_name
+                else
+                    name = dev_name;
+            } else name = dev_name;
+        } else if (vendor_name) |ven_name| {
+            name = std.fmt.allocPrint(alloc, "{s} Device {X:0>4}", .{ ven_name, device }) catch "GPU";
+        } else {
+            name = std.fmt.allocPrint(alloc, "GPU {X:0>4}:{X:0>4}", .{ vendor, device }) catch "GPU";
+        }
+        names[count] = name;
+        count += 1;
+    }
+
+    if (count == 0) return null;
+    return std.mem.join(alloc, ", ", names[0..count]) catch names[0];
+}
+
+fn readDisplay(io: std.Io, alloc: std.mem.Allocator) ?[]const u8 {
+    var dir = std.Io.Dir.openDirAbsolute(io, "/sys/class/drm", .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (std.mem.indexOfScalar(u8, entry.name, '-') == null) continue;
+        if (std.mem.eql(u8, entry.name, "version")) continue;
+        const path = std.fmt.allocPrint(alloc, "/sys/class/drm/{s}/modes", .{entry.name}) catch continue;
+        const modes = readFile(io, alloc, path) orelse continue;
+        const first = std.mem.sliceTo(modes, '\n');
+        const mode = trim(first);
+        if (mode.len != 0) return mode;
+    }
+    return null;
+}
+
+const Packages = struct {
+    count: u64,
+    manager: []const u8,
+};
+
+fn countPacman(io: std.Io) ?u64 {
+    var dir = std.Io.Dir.openDirAbsolute(io, "/var/lib/pacman/local", .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    var count: u64 = 0;
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (entry.kind == .directory) count += 1;
+    }
+    return count;
+}
+
+fn countLines(data: []const u8, prefix: []const u8) u64 {
+    var count: u64 = 0;
+    var it = std.mem.splitScalar(u8, data, '\n');
+    while (it.next()) |line| {
+        if (std.mem.startsWith(u8, line, prefix)) count += 1;
+    }
+    return count;
+}
+
+fn readPackages(io: std.Io, alloc: std.mem.Allocator) ?Packages {
+    if (countPacman(io)) |count| return .{ .count = count, .manager = "pacman" };
+    if (readFile(io, alloc, "/var/lib/dpkg/status")) |data|
+        return .{ .count = countLines(data, "Package:"), .manager = "dpkg" };
+    if (readFile(io, alloc, "/lib/apk/db/installed")) |data|
+        return .{ .count = countLines(data, "P:"), .manager = "apk" };
+    return null;
+}
+
+const DiskUsage = struct {
+    used: u64,
+    free: u64,
+    total: u64,
+};
+
+/// Linux statfs(2). Only valid where the userspace long is 64 bits.
+const StatFs = extern struct {
+    f_type: i64,
+    f_bsize: i64,
+    f_blocks: u64,
+    f_bfree: u64,
+    f_bavail: u64,
+    f_files: u64,
+    f_ffree: u64,
+    f_fsid: [2]i32,
+    f_namelen: i64,
+    f_frsize: i64,
+    f_flags: i64,
+    f_spare: [4]i64,
+};
+
+fn readDiskUsage() ?DiskUsage {
+    if (comptime builtin.os.tag != .linux) return null;
+    if (comptime @bitSizeOf(usize) != 64) return null;
+
+    var st: StatFs = undefined;
+    const rc = std.os.linux.syscall2(.statfs, @intFromPtr("/"), @intFromPtr(&st));
+    if (std.os.linux.errno(rc) != .SUCCESS) return null;
+
+    const frsize: u64 = if (st.f_frsize > 0) @intCast(st.f_frsize) else @intCast(st.f_bsize);
+    return .{
+        .used = (st.f_blocks - st.f_bfree) * frsize,
+        .free = st.f_bavail * frsize,
+        .total = st.f_blocks * frsize,
+    };
+}
+
+fn envValue(init: std.process.Init, key: []const u8) ?[]const u8 {
+    const value = init.environ_map.get(key) orelse return null;
+    if (value.len == 0) return null;
+    return value;
+}
+
+fn isShell(name: []const u8) bool {
+    const shells = [_][]const u8{
+        "sh",     "bash", "zsh",  "fish", "dash",   "ksh",     "mksh",
+        "tcsh",   "csh",  "nu",   "elvish", "xonsh", "yash",    "ash",
+        "sudo",   "doas", "pkexec", "init",  "login",
+    };
+    for (shells) |shell| if (eql(name, shell)) return true;
+    return false;
+}
+
+/// Walk up the process tree looking for the terminal emulator.
+fn detectTerminal(io: std.Io, alloc: std.mem.Allocator, init: std.process.Init) ?[]const u8 {
+    if (envValue(init, "TERM_PROGRAM")) |program| return program;
+
+    var pid: []const u8 = "self";
+    var hops: usize = 0;
+    while (hops < 8) : (hops += 1) {
+        const stat_path = std.fmt.allocPrint(alloc, "/proc/{s}/stat", .{pid}) catch return null;
+        const stat = readLine(io, alloc, stat_path) orelse return null;
+        const close = std.mem.lastIndexOfScalar(u8, stat, ')') orelse return null;
+        var fields = std.mem.tokenizeScalar(u8, stat[close + 1 ..], ' ');
+        _ = fields.next(); // process state
+        const ppid = fields.next() orelse return null;
+
+        const comm_path = std.fmt.allocPrint(alloc, "/proc/{s}/comm", .{ppid}) catch return null;
+        const comm = readLine(io, alloc, comm_path) orelse return null;
+        if (comm.len == 0 or eql(comm, "systemd") or eql(comm, "minfetch") or isShell(comm)) {
+            pid = ppid;
+            continue;
+        }
+        return comm;
+    }
+    return null;
+}
+
+// ── Render ───────────────────────────────────────────────────────────────────
+
+fn render(
+    io: std.Io,
+    alloc: std.mem.Allocator,
+    init: std.process.Init,
+    report: *const Report,
+    logo: Logo,
+    palette: Palette,
+) !void {
+    var out_buf: [8192]u8 = undefined;
+    var fw = std.Io.File.stdout().writerStreaming(io, &out_buf);
+    const w = &fw.interface;
+
+    const title = std.fmt.allocPrint(alloc, "{s}@{s}", .{
+        envValue(init, "USER") orelse envValue(init, "LOGNAME") orelse "user",
+        readLine(io, alloc, "/proc/sys/kernel/hostname") orelse "localhost",
+    }) catch "user@localhost";
+
+    var key_width: usize = 0;
+    for (report.lines[0..report.len]) |line| key_width = @max(key_width, line.key.len);
+
+    const logo_width = logoWidth(logo);
+    const rows = @max(logo.lines.len, report.len + 2);
+    const accent = palette.accent orelse "";
+    const reset = palette.reset();
+
+    for (0..rows) |i| {
+        // Left column: logo, padded to a common width.
+        if (logo.lines.len != 0) {
+            if (i < logo.lines.len) {
+                const line = logo.lines[i];
+                try w.print("{s}{s}{s}", .{ accent, line, reset });
+                const count = std.unicode.utf8CountCodepoints(line) catch line.len;
+                var pad = logo_width - count;
+                while (pad > 0) : (pad -= 1) try w.writeAll(" ");
+            } else {
+                var pad = logo_width;
+                while (pad > 0) : (pad -= 1) try w.writeAll(" ");
+            }
+            try w.writeAll("   ");
+        }
+
+        // Right column: title, separator, then one key/value line.
+        if (i == 0) {
+            try w.print("{s}{s}{s}\n", .{ accent, title, reset });
+        } else if (i == 1) {
+            try w.print("{s}", .{accent});
+            for (0..title.len) |_| try w.writeAll("─");
+            try w.print("{s}\n", .{reset});
+        } else if (i - 2 < report.len) {
+            const line = report.lines[i - 2];
+            try w.print("{s}{s}{s}", .{ accent, line.key, reset });
+            var pad = key_width - line.key.len + 3;
+            while (pad > 0) : (pad -= 1) try w.writeAll(" ");
+            try w.print("{s}\n", .{line.value});
+        } else {
+            try w.writeAll("\n");
+        }
+    }
+
+    try w.flush();
+}
+
+// ── CLI ──────────────────────────────────────────────────────────────────────
+
+fn printHelp(io: std.Io) !void {
+    const text =
+        \\minfetch — a tiny, fast system information tool.
+        \\
+        \\Usage: minfetch [options]
+        \\
+        \\Options:
+        \\  -h, --help       Show this help text
+        \\  -v, --version    Show the version
+        \\      --no-color   Disable colors
+        \\      --no-logo    Hide the distro logo
+        \\
+        \\minfetch reads /proc and /sys directly. No config, no daemon,
+        \\no dependencies.
+        \\
+    ;
+    var buf: [1024]u8 = undefined;
+    var fw = std.Io.File.stdout().writerStreaming(io, &buf);
+    try fw.interface.writeAll(text);
+    try fw.interface.flush();
+}
+
+fn printVersion(io: std.Io) !void {
+    var buf: [128]u8 = undefined;
+    var fw = std.Io.File.stdout().writerStreaming(io, &buf);
+    try fw.interface.print("minfetch {s}\n", .{version});
+    try fw.interface.flush();
+}
+
+fn printError(io: std.Io, message: []const u8, arg: ?[]const u8) void {
+    var buf: [1024]u8 = undefined;
+    var fw = std.Io.File.stderr().writerStreaming(io, &buf);
+    const w = &fw.interface;
+    if (arg) |a| {
+        w.print("minfetch: {s}: {s}\n", .{ message, a }) catch {};
+    } else {
+        w.print("minfetch: {s}\n", .{message}) catch {};
+    }
+    w.writeAll("Try 'minfetch --help' for more information.\n") catch {};
+    w.flush() catch {};
+}
+
+fn run(init: std.process.Init) !u8 {
+    const io = init.io;
+    const alloc = init.arena.allocator();
+
+    var no_color = false;
+    var no_logo = false;
+
+    var args = init.minimal.args.iterate();
+    _ = args.next();
+    while (args.next()) |arg| {
+        if (eql(arg, "-h") or eql(arg, "--help")) {
+            try printHelp(io);
+            return 0;
+        } else if (eql(arg, "-v") or eql(arg, "--version")) {
+            try printVersion(io);
+            return 0;
+        } else if (eql(arg, "--no-color")) {
+            no_color = true;
+        } else if (eql(arg, "--no-logo")) {
+            no_logo = true;
+        } else {
+            printError(io, "unknown argument", arg);
+            return 1;
+        }
+    }
+
+    const os = readOsInfo(io, alloc);
+    const is_tty = std.Io.File.stdout().isTty(io) catch false;
+    const color_on = is_tty and !no_color and envValue(init, "NO_COLOR") == null;
+    const palette = Palette{ .accent = if (color_on) try makeAccent(alloc, os.ansi) else null };
+
+    var report = Report{};
+
+    report.add("OS", os.pretty);
+
+    const vendor = readLine(io, alloc, "/sys/devices/virtual/dmi/id/sys_vendor");
+    const product = readLine(io, alloc, "/sys/devices/virtual/dmi/id/product_name");
+    if (product orelse vendor) |host| {
+        report.add("Host", host);
+    }
+
+    if (readLine(io, alloc, "/proc/sys/kernel/osrelease")) |kernel| {
+        const full = std.fmt.allocPrint(alloc, "{s} {s}", .{ kernel, @tagName(builtin.cpu.arch) }) catch kernel;
+        report.add("Kernel", full);
+    }
+
+    if (readLine(io, alloc, "/proc/uptime")) |uptime| {
+        const secs = std.fmt.parseInt(u64, std.mem.sliceTo(uptime, '.'), 10) catch 0;
+        var buf: [48]u8 = undefined;
+        report.add("Uptime", alloc.dupe(u8, formatUptime(&buf, secs)) catch "<1m");
+    }
+
+    if (readPackages(io, alloc)) |pkgs| {
+        const value = std.fmt.allocPrint(alloc, "{d} ({s})", .{ pkgs.count, pkgs.manager }) catch "";
+        report.add("Packages", value);
+    }
+
+    if (envValue(init, "SHELL")) |shell| {
+        report.add("Shell", std.fs.path.basename(shell));
+    }
+
+    const desktop = envValue(init, "XDG_CURRENT_DESKTOP") orelse envValue(init, "DESKTOP_SESSION");
+    if (desktop) |de| {
+        const name = if (std.mem.lastIndexOfScalar(u8, de, ':')) |colon| de[colon + 1 ..] else de;
+        report.add("Desktop", name);
+    }
+
+    if (detectTerminal(io, alloc, init) orelse envValue(init, "TERM")) |term| {
+        report.add("Terminal", term);
+    }
+
+    if (readDisplay(io, alloc)) |display| {
+        report.add("Display", display);
+    }
+
+    const cpu = readCpuInfo(io, alloc);
+    {
+        var buf: [32]u8 = undefined;
+        var value: []const u8 = undefined;
+        if (cpu.max_khz > 0) {
+            const hundredths = cpu.max_khz / 10_000;
+            const freq = std.fmt.bufPrint(&buf, "{d}.{d:0>2} GHz", .{ hundredths / 100, hundredths % 100 }) catch "?";
+            value = std.fmt.allocPrint(alloc, "{s} ({d}) @ {s}", .{ cpu.model, cpu.threads, freq }) catch cpu.model;
+        } else {
+            value = std.fmt.allocPrint(alloc, "{s} ({d})", .{ cpu.model, cpu.threads }) catch cpu.model;
+        }
+        report.add("CPU", value);
+    }
+
+    if (readGpuNames(io, alloc)) |gpu| {
+        report.add("GPU", gpu);
+    }
+
+    if (readMemInfo(io, alloc)) |mem| {
+        var used_buf: [32]u8 = undefined;
+        var total_buf: [32]u8 = undefined;
+        const used = mem.total - mem.available;
+        const value = std.fmt.allocPrint(alloc, "{s} / {s} ({d}%)", .{
+            humanSize(&used_buf, used),
+            humanSize(&total_buf, mem.total),
+            percent(used, mem.total),
+        }) catch "";
+        report.add("Memory", value);
+
+        if (mem.swap_total > 0) {
+            var swap_used_buf: [32]u8 = undefined;
+            var swap_total_buf: [32]u8 = undefined;
+            const swap_used = mem.swap_total - mem.swap_free;
+            const swap_value = std.fmt.allocPrint(alloc, "{s} / {s}", .{
+                humanSize(&swap_used_buf, swap_used),
+                humanSize(&swap_total_buf, mem.swap_total),
+            }) catch "";
+            report.add("Swap", swap_value);
+        }
+    }
+
+    if (readDiskUsage()) |disk| {
+        var used_buf: [32]u8 = undefined;
+        var total_buf: [32]u8 = undefined;
+        const value = std.fmt.allocPrint(alloc, "{s} / {s} ({d}%)", .{
+            humanSize(&used_buf, disk.used),
+            humanSize(&total_buf, disk.total),
+            percent(disk.used, disk.used + disk.free),
+        }) catch "";
+        report.add("Disk", value);
+    }
+
+    const logo = if (no_logo) Logo{ .lines = &.{} } else selectLogo(os.id);
+    try render(io, alloc, init, &report, logo, palette);
+    return 0;
+}
+
+pub fn main(init: std.process.Init) u8 {
+    return run(init) catch 1;
+}
+
+test "humanSize" {
+    var buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("1 GiB", humanSize(&buf, 1 << 30));
+    try std.testing.expectEqualStrings("1.5 GiB", humanSize(&buf, (1 << 30) + (1 << 29)));
+    try std.testing.expectEqualStrings("512 MiB", humanSize(&buf, 512 << 20));
+}
+
+test "formatUptime" {
+    var buf: [48]u8 = undefined;
+    try std.testing.expectEqualStrings("1d 2h 3m", formatUptime(&buf, 86_400 + 2 * 3_600 + 3 * 60));
+    try std.testing.expectEqualStrings("5m", formatUptime(&buf, 300));
+}

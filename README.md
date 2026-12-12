@@ -1,0 +1,105 @@
+# minfetch
+
+A tiny, fast system information tool for Linux, written in Zig.
+
+fastfetch without the features you never asked for. One binary, no config,
+no dependencies, no shelling out — it reads `/proc` and `/sys` directly,
+prints, and exits in about **3 ms**.
+
+```
+    ▄▄       csemanpeter@cachyos-desktop
+   ▄██▄      ───────────────────────────
+  ▄████▄     OS         CachyOS
+ ▄██████▄    Host       Hyrican PC H310M-R R2.0
+▄████████▄   Kernel     7.3.8-1-cachyos x86_64
+             Uptime     14h 9m
+             Packages   1472 (pacman)
+             Shell      fish
+             Desktop    KDE
+             Terminal   konsole
+             Display    1920x1080
+             CPU        Intel(R) Core(TM) i5-8500 (6) @ 4.10 GHz
+             GPU        NVIDIA Corporation TU116 [GeForce GTX 1660 SUPER]
+             Memory     6.4 GiB / 15.5 GiB (41%)
+             Swap       1.8 GiB / 15.5 GiB
+             Disk       279.3 GiB / 464.4 GiB (63%)
+```
+
+## Philosophy
+
+- **One source file.** No modules, no plugins, no themes, no config.
+- **No subprocesses.** Everything comes from `/proc`, `/sys` and a single
+  `statfs` call. No `lspci`, `df` or `uname` forks.
+- **No dependencies.** A static, stripped binary well under half a megabyte.
+- **Any distro.** The distro name, color and package count are detected at
+  runtime. Nothing is compiled in for a specific system.
+- **Honest.** If something cannot be read, the line is simply omitted.
+
+## What it shows
+
+OS, host, kernel, uptime, packages, shell, desktop, terminal, display,
+CPU, GPU, memory, swap and root-disk usage.
+
+Distro logos are built in for the Arch, Debian, Fedora, openSUSE, Gentoo,
+NixOS, Alpine and Void families, with a generic fallback. The accent color
+comes from `ANSI_COLOR` in `/etc/os-release`, so every distro is colored
+correctly by default.
+
+## Build
+
+Requires [Zig](https://ziglang.org) 0.17.1 or newer.
+
+```sh
+git clone https://github.com/Peter5235252/minfetch.git
+cd minfetch
+zig build --release=fast
+./zig-out/bin/minfetch
+```
+
+Install it somewhere on your `PATH`:
+
+```sh
+sudo install -Dm755 zig-out/bin/minfetch /usr/local/bin/minfetch
+```
+
+or rebuild with an install prefix:
+
+```sh
+zig build --release=fast --prefix ~/.local
+```
+
+## Usage
+
+```
+minfetch [options]
+
+  -h, --help       Show this help text
+  -v, --version    Show the version
+      --no-color   Disable colors
+      --no-logo    Hide the distro logo
+```
+
+Colors are disabled automatically when stdout is not a terminal, or when
+`NO_COLOR` is set.
+
+## How it works
+
+| Line     | Source                                                        |
+|----------|---------------------------------------------------------------|
+| OS       | `/etc/os-release`                                             |
+| Host     | `/sys/devices/virtual/dmi/id`                                 |
+| Kernel   | `/proc/sys/kernel/osrelease`                                  |
+| Uptime   | `/proc/uptime`                                                |
+| Packages | `/var/lib/pacman/local`, `/var/lib/dpkg/status`, `/lib/apk/db/installed` |
+| Shell    | `$SHELL`                                                      |
+| Desktop  | `$XDG_CURRENT_DESKTOP`, `$DESKTOP_SESSION`                    |
+| Terminal | `$TERM_PROGRAM`, then parent-process walk via `/proc`         |
+| Display  | `/sys/class/drm/*/modes`                                      |
+| CPU      | `/proc/cpuinfo`, `cpufreq`                                    |
+| GPU      | `/sys/class/drm`, names resolved from `pci.ids` when present  |
+| Memory   | `/proc/meminfo`                                               |
+| Disk     | `statfs("/")`                                                 |
+
+## License
+
+MIT. See [LICENSE](LICENSE).

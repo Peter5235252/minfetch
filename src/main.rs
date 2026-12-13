@@ -560,16 +560,51 @@ struct LogoEntry {
     art: Logo,
 }
 
-const LOGO_TABLE: [LogoEntry; 14] = [
+const LOGO_TABLE: &[LogoEntry] = &[
+    LogoEntry {
+        id: "almalinux",
+        name: "AlmaLinux",
+        art: logos::almalinux,
+    },
+    LogoEntry {
+        id: "alpine",
+        name: "Alpine Linux",
+        art: logos::alpine,
+    },
+    LogoEntry {
+        id: "anduinos",
+        name: "AnduinOS",
+        art: logos::anduinos,
+    },
     LogoEntry {
         id: "arch",
         name: "Arch Linux",
         art: logos::arch,
     },
     LogoEntry {
+        id: "artix",
+        name: "Artix Linux",
+        art: logos::artix,
+    },
+    LogoEntry {
+        id: "bazzite",
+        name: "Bazzite",
+        art: logos::bazzite,
+    },
+    LogoEntry {
+        id: "biglinux",
+        name: "BigLinux",
+        art: logos::biglinux,
+    },
+    LogoEntry {
         id: "cachyos",
         name: "CachyOS",
         art: logos::cachyos,
+    },
+    LogoEntry {
+        id: "centos",
+        name: "CentOS",
+        art: logos::centos,
     },
     LogoEntry {
         id: "chimera",
@@ -580,6 +615,16 @@ const LOGO_TABLE: [LogoEntry; 14] = [
         id: "debian",
         name: "Debian",
         art: logos::debian,
+    },
+    LogoEntry {
+        id: "devuan",
+        name: "Devuan",
+        art: logos::devuan,
+    },
+    LogoEntry {
+        id: "endeavouros",
+        name: "EndeavourOS",
+        art: logos::endeavouros,
     },
     LogoEntry {
         id: "fedora",
@@ -597,9 +642,29 @@ const LOGO_TABLE: [LogoEntry; 14] = [
         art: logos::gentoo,
     },
     LogoEntry {
+        id: "kali",
+        name: "Kali Linux",
+        art: logos::kali,
+    },
+    LogoEntry {
+        id: "neon",
+        name: "KDE neon",
+        art: logos::kdeneon,
+    },
+    LogoEntry {
         id: "linuxmint",
         name: "Linux Mint",
         art: logos::linuxmint,
+    },
+    LogoEntry {
+        id: "lmde",
+        name: "LMDE",
+        art: logos::lmde,
+    },
+    LogoEntry {
+        id: "manjaro",
+        name: "Manjaro",
+        art: logos::manjaro,
     },
     LogoEntry {
         id: "mx",
@@ -612,9 +677,74 @@ const LOGO_TABLE: [LogoEntry; 14] = [
         art: logos::nixos,
     },
     LogoEntry {
+        id: "nobara",
+        name: "Nobara Project",
+        art: logos::nobara,
+    },
+    LogoEntry {
+        id: "omarchy",
+        name: "Omarchy",
+        art: logos::omarchy,
+    },
+    LogoEntry {
+        id: "parrot",
+        name: "Parrot OS",
+        art: logos::parrot,
+    },
+    LogoEntry {
+        id: "pikaos",
+        name: "PikaOS",
+        art: logos::pikaos,
+    },
+    LogoEntry {
         id: "pop",
         name: "Pop!_OS",
         art: logos::pop,
+    },
+    LogoEntry {
+        id: "proxmox",
+        name: "Proxmox",
+        art: logos::proxmox,
+    },
+    LogoEntry {
+        id: "qubes",
+        name: "Qubes OS",
+        art: logos::qubes,
+    },
+    LogoEntry {
+        id: "raspbian",
+        name: "Raspberry Pi OS",
+        art: logos::raspbian,
+    },
+    LogoEntry {
+        id: "rhel",
+        name: "Red Hat Enterprise Linux",
+        art: logos::rhel,
+    },
+    LogoEntry {
+        id: "rocky",
+        name: "Rocky Linux",
+        art: logos::rocky,
+    },
+    LogoEntry {
+        id: "slackware",
+        name: "Slackware",
+        art: logos::slackware,
+    },
+    LogoEntry {
+        id: "solus",
+        name: "Solus",
+        art: logos::solus,
+    },
+    LogoEntry {
+        id: "steamos",
+        name: "SteamOS",
+        art: logos::steamos,
+    },
+    LogoEntry {
+        id: "tuxedo",
+        name: "TUXEDO OS",
+        art: logos::tuxedo,
     },
     LogoEntry {
         id: "ubuntu",
@@ -627,14 +757,35 @@ const LOGO_TABLE: [LogoEntry; 14] = [
         art: logos::voidlinux,
     },
     LogoEntry {
+        id: "zorin",
+        name: "Zorin OS",
+        art: logos::zorin,
+    },
+    LogoEntry {
         id: "tux",
         name: "Linux (fallback)",
         art: logos::tux,
     },
 ];
 
+/// Extra IDs that should resolve to an existing table entry.
+const LOGO_ALIASES: [(&str, &str); 4] = [
+    ("alma", "almalinux"),
+    ("manjaro-arm", "manjaro"),
+    ("pika", "pikaos"),
+    ("redhat", "rhel"),
+];
+
 fn find_logo(id: &[u8]) -> Option<&'static LogoEntry> {
-    LOGO_TABLE.iter().find(|entry| eql(entry.id.as_bytes(), id))
+    if let Some(entry) = LOGO_TABLE.iter().find(|entry| eql(entry.id.as_bytes(), id)) {
+        return Some(entry);
+    }
+    let (_, canonical) = LOGO_ALIASES
+        .iter()
+        .find(|(alias, _)| eql(alias.as_bytes(), id))?;
+    LOGO_TABLE
+        .iter()
+        .find(|entry| eql(entry.id.as_bytes(), canonical.as_bytes()))
 }
 
 fn select_logo(id: &[u8]) -> Logo {
@@ -642,6 +793,11 @@ fn select_logo(id: &[u8]) -> Logo {
         Some(entry) => entry.art,
         None => logos::tux,
     }
+}
+
+/// Raspberry Pi OS reports `ID=debian`, but ships /etc/rpi-issue.
+fn is_raspberry_pi_os(id: &[u8]) -> bool {
+    eql(id, b"debian") && Path::new("/etc/rpi-issue").exists()
 }
 
 /// The table ID that will be used for an os-release ID, for --debug.
@@ -2103,8 +2259,8 @@ fn print_logo_list() -> io::Result<()> {
     let stdout = io::stdout();
     let mut w = io::BufWriter::new(stdout.lock());
     w.write_all(b"Supported logos (pass an ID to --logo):\n")?;
-    for entry in &LOGO_TABLE {
-        writeln!(w, "  {:<10} {}", entry.id, entry.name)?;
+    for entry in LOGO_TABLE {
+        writeln!(w, "  {:<12} {}", entry.id, entry.name)?;
     }
     w.flush()
 }
@@ -2117,7 +2273,7 @@ fn print_all_logos(palette: &Palette) -> io::Result<()> {
     let reset = palette.reset();
     let colors_on = palette.accent.is_some();
 
-    for entry in &LOGO_TABLE {
+    for entry in LOGO_TABLE {
         w.write_all(accent)?;
         write!(w, "{} ({})", entry.name, entry.id)?;
         w.write_all(reset)?;
@@ -2280,6 +2436,7 @@ fn run() -> Result<u8, ()> {
     };
     let logo_id: Cow<[u8]> = match &logo_override {
         Some(over) => Cow::Borrowed(over.as_slice()),
+        None if is_raspberry_pi_os(&os.id) => Cow::Borrowed(b"raspbian"),
         None => Cow::Borrowed(resolve_logo_id(&os.id)),
     };
 
@@ -2600,6 +2757,65 @@ mod tests {
 
         assert_eq!(select_logo(b"arch").lines.len(), logos::arch.lines.len());
         assert_eq!(select_logo(b"plan9").lines.len(), logos::tux.lines.len());
+    }
+
+    #[test]
+    fn every_distro_id_has_a_logo() {
+        let ids = [
+            "almalinux",
+            "alpine",
+            "anduinos",
+            "arch",
+            "artix",
+            "bazzite",
+            "biglinux",
+            "cachyos",
+            "centos",
+            "chimera",
+            "debian",
+            "devuan",
+            "endeavouros",
+            "fedora",
+            "garuda",
+            "gentoo",
+            "kali",
+            "neon",
+            "linuxmint",
+            "lmde",
+            "manjaro",
+            "mx",
+            "nixos",
+            "nobara",
+            "omarchy",
+            "parrot",
+            "pikaos",
+            "pop",
+            "proxmox",
+            "qubes",
+            "raspbian",
+            "rhel",
+            "rocky",
+            "slackware",
+            "solus",
+            "steamos",
+            "tuxedo",
+            "ubuntu",
+            "void",
+            "zorin",
+        ];
+        for id in ids {
+            assert!(find_logo(id.as_bytes()).is_some(), "missing logo for {id}");
+        }
+        assert_eq!(LOGO_TABLE.len(), ids.len() + 1); // + tux
+    }
+
+    #[test]
+    fn logo_aliases_resolve() {
+        assert_eq!(find_logo(b"manjaro-arm").unwrap().id, "manjaro");
+        assert_eq!(find_logo(b"alma").unwrap().id, "almalinux");
+        assert_eq!(find_logo(b"pika").unwrap().id, "pikaos");
+        assert_eq!(find_logo(b"redhat").unwrap().id, "rhel");
+        assert_eq!(resolve_logo_id(b"manjaro-arm"), &b"manjaro-arm"[..]);
     }
 
     #[test]

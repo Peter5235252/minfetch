@@ -55,13 +55,20 @@ fields you want and remembers the answer.
 
 Colored, full-size ASCII logos are included for:
 
-**Arch Linux** · **CachyOS** · **Chimera Linux** · **Debian** · **Fedora** ·
-**Garuda Linux** · **Gentoo** · **Linux Mint** · **MX Linux** · **NixOS** ·
-**Pop!_OS** · **Ubuntu** · **Void Linux**
+**AlmaLinux** · **Alpine Linux** · **AnduinOS** · **Arch Linux** · **Artix Linux** ·
+**Bazzite** · **BigLinux** · **CachyOS** · **CentOS** · **Chimera Linux** ·
+**Debian** · **Devuan** · **EndeavourOS** · **Fedora** · **Garuda Linux** ·
+**Gentoo** · **Kali Linux** · **KDE neon** · **Linux Mint** · **LMDE** ·
+**Manjaro** · **MX Linux** · **NixOS** · **Nobara Project** · **Omarchy** ·
+**Parrot OS** · **PikaOS** · **Pop!_OS** · **Proxmox** · **Qubes OS** ·
+**Raspberry Pi OS** · **Red Hat Enterprise Linux** · **Rocky Linux** ·
+**Slackware** · **Solus** · **SteamOS** · **TUXEDO OS** · **Ubuntu** ·
+**Void Linux** · **Zorin OS**
 
-Anything else gets a generic Tux logo. Adding a distro only takes a few lines —
-see [CONTRIBUTING.md](CONTRIBUTING.md). New logos are very welcome: covering
-every distro out there is a community effort, not a one-person job.
+Anything else gets a generic Tux logo. A few alternative IDs also resolve:
+`manjaro-arm`, `alma`, `pika` and `redhat`. Adding a distro only takes a few
+lines — see [CONTRIBUTING.md](CONTRIBUTING.md). New logos are very welcome:
+covering every distro out there is a community effort, not a one-person job.
 
 ## Build
 

@@ -6,14 +6,14 @@ logos, and there is no realistic way one person can draw them for every distro.
 
 ## Add a distro logo
 
-1. **Add the art** to `src/logos.zig`:
+1. **Add the art** to `src/logos.rs`:
 
-   ```zig
-   pub const mydistro = Logo{ .lines = &.{
+   ```rust
+   pub const mydistro: Logo = Logo { lines: &[
        "\x1b[38;5;4m      /\\      ",
        "\x1b[38;5;6m     /  \\     ",
        "\x1b[38;5;4m    /    \\    ",
-   } };
+   ] };
    ```
 
    - Keep every line an array element, including blank lines.
@@ -25,10 +25,10 @@ logos, and there is no realistic way one person can draw them for every distro.
    - Keep art at a reasonable width. The info column starts after the widest
      logo line, so very wide art needs a wide terminal.
 
-2. **Register the distro** in the `logo_table` in `src/main.zig`:
+2. **Register the distro** in the `LOGO_TABLE` in `src/main.rs`:
 
-   ```zig
-   .{ .id = "mydistro", .name = "My Distro", .art = logos.mydistro },
+   ```rust
+   LogoEntry { id: "mydistro", name: "My Distro", art: logos::mydistro },
    ```
 
    The ID is the `ID=` field from `/etc/os-release` (check it with
@@ -38,10 +38,10 @@ logos, and there is no realistic way one person can draw them for every distro.
 3. **Test it**:
 
    ```sh
-   zig build run --release=fast -- --logo mydistro
-   ./zig-out/bin/minfetch --logo mydistro --no-color
-   ./zig-out/bin/minfetch --test-logos          # every logo, colored
-   ./zig-out/bin/minfetch --debug --logo mydistro
+   cargo run --release -- --logo mydistro
+   ./target/release/minfetch --logo mydistro --no-color
+   ./target/release/minfetch --test-logos          # every logo, colored
+   ./target/release/minfetch --debug --logo mydistro
    ```
 
    Make sure the columns line up, the art is not cut off, and nothing leaks
@@ -58,10 +58,10 @@ logos, and there is no realistic way one person can draw them for every distro.
 Every row is toggled from the setup screen, so a new field needs two matching
 registrations:
 
-1. Add an entry to `all_fields` in `src/main.zig`:
+1. Add an entry to `ALL_FIELDS` in `src/main.rs`:
 
-   ```zig
-   .{ .id = "myfield", .label = "My field" },
+   ```rust
+   Field { id: "myfield", label: "My field" },
    ```
 
    `id` is what gets written to the config file; `label` is what the report
@@ -69,19 +69,19 @@ registrations:
 
 2. Add the value in `run`:
 
-   ```zig
+   ```rust
    report.add("My field", value);
    ```
 
-   The label must match `all_fields` exactly — that is how the saved config
+   The label must match `ALL_FIELDS` exactly — that is how the saved config
    filters the row.
 
 3. Read the value directly from `/proc` or `/sys`. No subprocesses.
 
 4. Add the row and its source to the table in `README.md`.
 
-5. Run `zig build test`, then `minfetch --setup` and confirm the new toggle
-   turns the row on and off.
+5. Run `cargo test`, then `minfetch --setup` and confirm the new toggle turns
+   the row on and off.
 
 ## Other ways to help
 
@@ -95,7 +95,7 @@ registrations:
 - Keep the philosophy: no subprocesses, no dependencies, and configuration
   only through the optional setup screen.
 - Prefer small, focused changes. One distro per pull request is perfect.
-- Run `zig build test` before opening a pull request.
+- Run `cargo test` before opening a pull request.
 
 By contributing you agree that your changes are licensed under the MIT
 License (see `LICENSE`).

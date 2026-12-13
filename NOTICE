@@ -1,7 +1,7 @@
 Third-party notices
 ===================
 
-The ASCII distro logos in `src/logos.zig` are derived from the following
+The ASCII distro logos in `src/logos.rs` are derived from the following
 MIT-licensed projects.
 
 neofetch

@@ -1,6 +1,6 @@
 # minfetch
 
-A tiny, fast system information tool for Linux, written in Zig.
+A tiny, fast system information tool for Linux, written in Rust.
 
 fastfetch without the features you never asked for. One binary, no
 dependencies, no shelling out — it reads `/proc` and `/sys` directly, prints,
@@ -42,12 +42,14 @@ fields you want and remembers the answer.
 - **No subprocesses.** Everything comes from `/proc`, `/sys`, a single
   `statfs` call and one `ioctl` for network addresses. No `lspci`, `df` or
   `uname` forks.
-- **No dependencies.** A static, stripped binary of well under a megabyte.
+- **No runtime dependencies.** A stripped, self-contained binary of well
+  under a megabyte.
 - **Config only if you want it.** The first interactive run offers a setup
   screen and saves your choices. Until then, colors come from
   `/etc/os-release` and the logo is picked by distro ID.
 - **Honest.** If something cannot be read, the line is simply omitted.
-- **Small source.** Three files: `main.zig`, `logos.zig`, `build.zig`.
+- **Small source.** Two Rust files: `main.rs`, `logos.rs`, plus
+  `Cargo.toml`.
 
 ## Supported distros
 
@@ -63,25 +65,25 @@ every distro out there is a community effort, not a one-person job.
 
 ## Build
 
-Requires [Zig](https://ziglang.org) 0.17.1 or newer.
+Requires [Rust](https://www.rust-lang.org) 1.85 or newer.
 
 ```sh
 git clone https://github.com/Peter5235252/minfetch.git
 cd minfetch
-zig build --release=fast
-./zig-out/bin/minfetch
+cargo build --release
+./target/release/minfetch
 ```
 
 Install it somewhere on your `PATH`:
 
 ```sh
-sudo install -Dm755 zig-out/bin/minfetch /usr/local/bin/minfetch
+sudo install -Dm755 target/release/minfetch /usr/local/bin/minfetch
 ```
 
-or rebuild with an install prefix:
+or let cargo do it:
 
 ```sh
-zig build --release=fast --prefix ~/.local
+cargo install --path .
 ```
 
 ## Usage

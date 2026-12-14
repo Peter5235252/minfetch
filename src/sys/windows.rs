@@ -219,16 +219,16 @@ struct IpAdapterInfo {
     lease_expires: i64,
 }
 
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn utf16_to_bytes(units: &[u16]) -> Vec<u8> {
+pub(crate) fn utf16_to_bytes(units: &[u16]) -> Vec<u8> {
     let len = units.iter().position(|&c| c == 0).unwrap_or(units.len());
     String::from_utf16_lossy(&units[..len]).into_bytes()
 }
 
-fn reg_open(subkey: &str) -> Option<Hkey> {
+pub(crate) fn reg_open(subkey: &str) -> Option<Hkey> {
     let sub = wide(subkey);
     let mut hk: Hkey = 0;
     let rc = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub.as_ptr(), 0, KEY_READ, &mut hk) };
@@ -239,7 +239,7 @@ fn reg_open(subkey: &str) -> Option<Hkey> {
     }
 }
 
-fn reg_query_raw(hk: Hkey, name: &str) -> Option<(u32, Vec<u8>)> {
+pub(crate) fn reg_query_raw(hk: Hkey, name: &str) -> Option<(u32, Vec<u8>)> {
     let wname = wide(name);
     let mut typ: u32 = 0;
     let mut len: u32 = 0;
@@ -274,7 +274,7 @@ fn reg_query_raw(hk: Hkey, name: &str) -> Option<(u32, Vec<u8>)> {
     Some((typ, buf))
 }
 
-fn reg_string(hk: Hkey, name: &str) -> Option<Vec<u8>> {
+pub(crate) fn reg_string(hk: Hkey, name: &str) -> Option<Vec<u8>> {
     let (typ, buf) = reg_query_raw(hk, name)?;
     if typ != 1 && typ != 2 {
         return None;
@@ -293,7 +293,7 @@ fn reg_string(hk: Hkey, name: &str) -> Option<Vec<u8>> {
     }
 }
 
-fn reg_u32(hk: Hkey, name: &str) -> Option<u32> {
+pub(crate) fn reg_u32(hk: Hkey, name: &str) -> Option<u32> {
     let (typ, buf) = reg_query_raw(hk, name)?;
     if typ == 4 && buf.len() >= 4 {
         let mut b = [0u8; 4];
@@ -304,7 +304,7 @@ fn reg_u32(hk: Hkey, name: &str) -> Option<u32> {
     }
 }
 
-fn read_os_info() -> OsInfo {
+pub(crate) fn read_os_info() -> OsInfo {
     let mut pretty = b"Windows".to_vec();
     let mut is_win11 = false;
     if let Some(hk) = reg_open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") {
@@ -323,7 +323,9 @@ fn read_os_info() -> OsInfo {
         } else if is_win11 {
             pretty = b"Windows 11".to_vec();
         }
-        if let Some(version) = reg_string(hk, "DisplayVersion").or_else(|| reg_string(hk, "ReleaseId")) {
+        if let Some(version) =
+            reg_string(hk, "DisplayVersion").or_else(|| reg_string(hk, "ReleaseId"))
+        {
             pretty.push(b' ');
             pretty.extend_from_slice(&version);
         }
@@ -338,7 +340,7 @@ fn read_os_info() -> OsInfo {
     }
 }
 
-fn read_host() -> Option<Vec<u8>> {
+pub(crate) fn read_host() -> Option<Vec<u8>> {
     let hk = reg_open(r"HARDWARE\DESCRIPTION\System\BIOS")?;
     let vendor = reg_string(hk, "SystemManufacturer");
     let product = reg_string(hk, "SystemProductName");
@@ -348,7 +350,7 @@ fn read_host() -> Option<Vec<u8>> {
     combine_names(vendor.as_deref(), product.as_deref())
 }
 
-fn read_board() -> Option<Vec<u8>> {
+pub(crate) fn read_board() -> Option<Vec<u8>> {
     let hk = reg_open(r"HARDWARE\DESCRIPTION\System\BIOS")?;
     let vendor = reg_string(hk, "BaseBoardManufacturer");
     let product = reg_string(hk, "BaseBoardProduct");
@@ -358,7 +360,7 @@ fn read_board() -> Option<Vec<u8>> {
     combine_names(vendor.as_deref(), product.as_deref())
 }
 
-fn read_bios() -> Option<Vec<u8>> {
+pub(crate) fn read_bios() -> Option<Vec<u8>> {
     let hk = reg_open(r"HARDWARE\DESCRIPTION\System\BIOS")?;
     let version = reg_string(hk, "BIOSVersion");
     let date = reg_string(hk, "BIOSReleaseDate");
@@ -368,7 +370,7 @@ fn read_bios() -> Option<Vec<u8>> {
     format_bios(version, date)
 }
 
-fn read_kernel() -> Option<Vec<u8>> {
+pub(crate) fn read_kernel() -> Option<Vec<u8>> {
     let mut info: OsVersionInfoW = unsafe { std::mem::zeroed() };
     info.size = std::mem::size_of::<OsVersionInfoW>() as u32;
     let status = unsafe { RtlGetVersion(&mut info) };
@@ -380,19 +382,19 @@ fn read_kernel() -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn read_init() -> Option<Vec<u8>> {
+pub(crate) fn read_init() -> Option<Vec<u8>> {
     None
 }
 
-fn read_uptime() -> Option<u64> {
+pub(crate) fn read_uptime() -> Option<u64> {
     Some(unsafe { GetTickCount64() } / 1000)
 }
 
-fn read_load() -> Option<Vec<u8>> {
+pub(crate) fn read_load() -> Option<Vec<u8>> {
     None
 }
 
-fn count_processes() -> Option<u64> {
+pub(crate) fn count_processes() -> Option<u64> {
     let mut capacity: usize = 1024;
     for _ in 0..3 {
         let mut pids = vec![0u32; capacity];
@@ -410,7 +412,7 @@ fn count_processes() -> Option<u64> {
     None
 }
 
-fn read_packages() -> Option<Vec<u8>> {
+pub(crate) fn read_packages() -> Option<Vec<u8>> {
     let mut parts: Vec<Vec<u8>> = Vec::new();
 
     let mut scoop = 0u64;
@@ -448,7 +450,7 @@ fn read_packages() -> Option<Vec<u8>> {
     Some(join_bytes(&parts, b", "))
 }
 
-fn read_shell() -> Option<Vec<u8>> {
+pub(crate) fn read_shell() -> Option<Vec<u8>> {
     if let Some(shell) = env_value("SHELL") {
         return Some(basename(&shell).to_vec());
     }
@@ -466,22 +468,22 @@ fn read_shell() -> Option<Vec<u8>> {
     None
 }
 
-fn read_desktop() -> Option<Vec<u8>> {
+pub(crate) fn read_desktop() -> Option<Vec<u8>> {
     Some(b"Explorer".to_vec())
 }
 
-fn read_session() -> Option<Vec<u8>> {
+pub(crate) fn read_session() -> Option<Vec<u8>> {
     Some(env_value("SESSIONNAME").unwrap_or_else(|| b"Console".to_vec()))
 }
 
-fn detect_terminal() -> Option<Vec<u8>> {
+pub(crate) fn detect_terminal() -> Option<Vec<u8>> {
     if env_value("WT_SESSION").is_some() {
         return Some(b"Windows Terminal".to_vec());
     }
     env_value("TERM_PROGRAM")
 }
 
-fn read_locale() -> Option<Vec<u8>> {
+pub(crate) fn read_locale() -> Option<Vec<u8>> {
     let mut buf = [0u16; 85];
     let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
     if n > 0 {
@@ -493,7 +495,7 @@ fn read_locale() -> Option<Vec<u8>> {
     env_value("LC_ALL").or_else(|| env_value("LANG"))
 }
 
-fn read_timezone() -> Option<Vec<u8>> {
+pub(crate) fn read_timezone() -> Option<Vec<u8>> {
     let mut tz: DynamicTimeZoneInformation = unsafe { std::mem::zeroed() };
     let rc = unsafe { GetDynamicTimeZoneInformation(&mut tz) };
     if rc != 0xFFFF_FFFF {
@@ -509,7 +511,7 @@ fn read_timezone() -> Option<Vec<u8>> {
     env_value("TZ")
 }
 
-fn read_display() -> Option<Vec<u8>> {
+pub(crate) fn read_display() -> Option<Vec<u8>> {
     unsafe {
         SetProcessDPIAware();
         let width = GetSystemMetrics(0);
@@ -521,7 +523,7 @@ fn read_display() -> Option<Vec<u8>> {
     }
 }
 
-fn lpi_entries() -> Vec<LogicalProcessorInformation> {
+pub(crate) fn lpi_entries() -> Vec<LogicalProcessorInformation> {
     let mut len: u32 = 0;
     unsafe {
         GetLogicalProcessorInformation(std::ptr::null_mut(), &mut len);
@@ -549,7 +551,7 @@ fn lpi_entries() -> Vec<LogicalProcessorInformation> {
     buf
 }
 
-fn read_cpu_info() -> CpuInfo {
+pub(crate) fn read_cpu_info() -> CpuInfo {
     let mut info = CpuInfo::new();
     if let Some(hk) = reg_open(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") {
         if let Some(name) = reg_string(hk, "ProcessorNameString") {
@@ -582,7 +584,7 @@ fn read_cpu_info() -> CpuInfo {
     info
 }
 
-fn read_caches() -> Option<Vec<u8>> {
+pub(crate) fn read_caches() -> Option<Vec<u8>> {
     let mut seen: Vec<(u8, u32, u32)> = Vec::new();
     let mut entries: Vec<(u8, u8, u32, u32)> = Vec::new(); // level, rank, size, type
     for item in lpi_entries() {
@@ -621,7 +623,7 @@ fn read_caches() -> Option<Vec<u8>> {
     Some(join_bytes(&parts, b" \xc2\xb7 "))
 }
 
-fn read_gpu_names() -> Option<Vec<u8>> {
+pub(crate) fn read_gpu_names() -> Option<Vec<u8>> {
     const DISPLAY_CLASS: &str =
         r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
     let hk = reg_open(DISPLAY_CLASS)?;
@@ -671,7 +673,7 @@ fn read_gpu_names() -> Option<Vec<u8>> {
     Some(join_bytes(&names, b", "))
 }
 
-fn read_mem_info() -> Option<MemInfo> {
+pub(crate) fn read_mem_info() -> Option<MemInfo> {
     let mut status: MemoryStatusEx = unsafe { std::mem::zeroed() };
     status.length = std::mem::size_of::<MemoryStatusEx>() as u32;
     let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
@@ -693,7 +695,7 @@ fn read_mem_info() -> Option<MemInfo> {
     })
 }
 
-fn disk_root() -> Vec<u8> {
+pub(crate) fn disk_root() -> Vec<u8> {
     let mut drive = env_value("SystemDrive").unwrap_or_else(|| b"C:".to_vec());
     if !drive.ends_with(b"\\") {
         drive.push(b'\\');
@@ -701,7 +703,7 @@ fn disk_root() -> Vec<u8> {
     drive
 }
 
-fn read_disk_usage(path: &[u8]) -> Option<DiskUsage> {
+pub(crate) fn read_disk_usage(path: &[u8]) -> Option<DiskUsage> {
     let path_str = String::from_utf8_lossy(path);
     let wpath = wide(path_str.as_ref());
     let mut free_available: u64 = 0;
@@ -725,7 +727,7 @@ fn read_disk_usage(path: &[u8]) -> Option<DiskUsage> {
     })
 }
 
-fn read_fs_type(path: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn read_fs_type(path: &[u8]) -> Option<Vec<u8>> {
     let path_str = String::from_utf8_lossy(path);
     let wpath = wide(path_str.as_ref());
     let mut fs_name = [0u16; 128];
@@ -752,7 +754,7 @@ fn read_fs_type(path: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn read_network() -> Option<Vec<u8>> {
+pub(crate) fn read_network() -> Option<Vec<u8>> {
     let mut size: u32 = 0;
     let rc = unsafe { GetAdaptersInfo(std::ptr::null_mut(), &mut size) };
     if rc != 111 || size == 0 {
@@ -805,7 +807,7 @@ fn read_network() -> Option<Vec<u8>> {
     Some(join_bytes(&parts, b", "))
 }
 
-fn read_battery() -> Option<Vec<u8>> {
+pub(crate) fn read_battery() -> Option<Vec<u8>> {
     let mut status: SystemPowerStatus = unsafe { std::mem::zeroed() };
     let ok = unsafe { GetSystemPowerStatus(&mut status) };
     if ok == 0 {
@@ -835,23 +837,23 @@ fn read_battery() -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn read_temperature() -> Option<Vec<u8>> {
+pub(crate) fn read_temperature() -> Option<Vec<u8>> {
     None
 }
 
-fn is_raspberry_pi_os(_id: &[u8]) -> bool {
+pub(crate) fn is_raspberry_pi_os(_id: &[u8]) -> bool {
     false
 }
 
-fn user_name() -> Option<Vec<u8>> {
+pub(crate) fn user_name() -> Option<Vec<u8>> {
     env_value("USERNAME").or_else(|| env_value("USER"))
 }
 
-fn host_name() -> Option<Vec<u8>> {
+pub(crate) fn host_name() -> Option<Vec<u8>> {
     env_value("COMPUTERNAME")
 }
 
-pub fn init() {
+pub(crate) fn init() {
     unsafe {
         for std_id in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
             let handle = GetStdHandle(std_id);
@@ -869,14 +871,14 @@ pub fn init() {
     }
 }
 
-pub struct RawMode {
+pub(crate) struct RawMode {
     input: Handle,
     output: Handle,
     in_mode: u32,
     out_mode: u32,
 }
 
-pub fn setup_raw_enter() -> Option<RawMode> {
+pub(crate) fn setup_raw_enter() -> Option<RawMode> {
     unsafe {
         let input = GetStdHandle(STD_INPUT_HANDLE);
         let output = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -909,14 +911,14 @@ pub fn setup_raw_enter() -> Option<RawMode> {
     }
 }
 
-pub fn setup_raw_leave(mode: &RawMode) {
+pub(crate) fn setup_raw_leave(mode: &RawMode) {
     unsafe {
         SetConsoleMode(mode.input, mode.in_mode);
         SetConsoleMode(mode.output, mode.out_mode);
     }
 }
 
-pub fn read_stdin(buf: &mut [u8]) -> Option<usize> {
+pub(crate) fn read_stdin(buf: &mut [u8]) -> Option<usize> {
     if buf.is_empty() {
         return Some(0);
     }
@@ -937,7 +939,7 @@ pub fn read_stdin(buf: &mut [u8]) -> Option<usize> {
     }
 }
 
-pub fn io_error_name(err: &io::Error) -> String {
+pub(crate) fn io_error_name(err: &io::Error) -> String {
     match err.raw_os_error() {
         Some(2) | Some(3) => "FileNotFound".to_string(),
         Some(5) => "AccessDenied".to_string(),

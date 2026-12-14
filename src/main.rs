@@ -452,7 +452,12 @@ fn config_path() -> Option<PathBuf> {
         return Some(path_from_bytes(&base).join("minfetch").join("config"));
     }
     let home = env_value("HOME").or_else(|| env_value("USERPROFILE"))?;
-    Some(path_from_bytes(&home).join(".config").join("minfetch").join("config"))
+    Some(
+        path_from_bytes(&home)
+            .join(".config")
+            .join("minfetch")
+            .join("config"),
+    )
 }
 
 fn load_config(path: &Path) -> Option<Config> {

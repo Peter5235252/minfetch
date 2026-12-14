@@ -4,19 +4,18 @@
 
 use crate::*;
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::os::raw::{c_char, c_int, c_ulong};
+use std::path::{Path, PathBuf};
 
-fn parse_hex_u16(s: &[u8]) -> Option<u16> {
+pub(crate) fn parse_hex_u16(s: &[u8]) -> Option<u16> {
     u16::from_str_radix(std::str::from_utf8(s).ok()?, 16).ok()
 }
 
-
-fn is_dir(path: &str) -> bool {
+pub(crate) fn is_dir(path: &str) -> bool {
     Path::new(path).is_dir()
 }
 
-fn count_files_ending(path: &Path, suffix: &[u8]) -> Option<u64> {
+pub(crate) fn count_files_ending(path: &Path, suffix: &[u8]) -> Option<u64> {
     let dir = fs::read_dir(path).ok()?;
     let mut count: u64 = 0;
     for entry in dir {
@@ -34,11 +33,11 @@ fn count_files_ending(path: &Path, suffix: &[u8]) -> Option<u64> {
     Some(count)
 }
 
-fn path_with_name(base: &str, name: &[u8]) -> PathBuf {
+pub(crate) fn path_with_name(base: &str, name: &[u8]) -> PathBuf {
     Path::new(base).join(os_string_from_bytes(name.to_vec()))
 }
 
-fn join_bytes_slices(parts: &[&[u8]], sep: &[u8]) -> Vec<u8> {
+pub(crate) fn join_bytes_slices(parts: &[&[u8]], sep: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for (i, part) in parts.iter().enumerate() {
         if i > 0 {
@@ -49,8 +48,7 @@ fn join_bytes_slices(parts: &[&[u8]], sep: &[u8]) -> Vec<u8> {
     out
 }
 
-
-fn read_os_info() -> OsInfo {
+pub(crate) fn read_os_info() -> OsInfo {
     let data = read_file(Path::new("/etc/os-release"))
         .or_else(|| read_file(Path::new("/usr/lib/os-release")));
     let data = match data {
@@ -76,8 +74,7 @@ fn read_os_info() -> OsInfo {
     }
 }
 
-
-fn cpu_field<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+pub(crate) fn cpu_field<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     if !line.starts_with(key) {
         return None;
     }
@@ -85,8 +82,7 @@ fn cpu_field<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     Some(trim(&line[colon + 1..]))
 }
 
-
-fn read_cpu_info() -> CpuInfo {
+pub(crate) fn read_cpu_info() -> CpuInfo {
     let mut info = CpuInfo::new();
     let data = match read_file(Path::new("/proc/cpuinfo")) {
         Some(data) => data,
@@ -148,9 +144,8 @@ fn read_cpu_info() -> CpuInfo {
     info
 }
 
-
 /// Cache sizes of CPU 0, e.g. "L1d 32 KiB · L1i 32 KiB · L2 256 KiB · L3 9 MiB".
-fn read_caches() -> Option<Vec<u8>> {
+pub(crate) fn read_caches() -> Option<Vec<u8>> {
     let mut parts: Vec<Vec<u8>> = Vec::new();
 
     let mut index: usize = 0;
@@ -193,8 +188,7 @@ fn read_caches() -> Option<Vec<u8>> {
     Some(join_bytes(&parts, b" \xc2\xb7 "))
 }
 
-
-fn mem_value(data: &[u8], key: &[u8]) -> Option<u64> {
+pub(crate) fn mem_value(data: &[u8], key: &[u8]) -> Option<u64> {
     for line in data.split(|&b| b == b'\n') {
         if !line.starts_with(key) {
             continue;
@@ -209,8 +203,7 @@ fn mem_value(data: &[u8], key: &[u8]) -> Option<u64> {
     None
 }
 
-
-fn read_mem_info() -> Option<MemInfo> {
+pub(crate) fn read_mem_info() -> Option<MemInfo> {
     let data = read_file(Path::new("/proc/meminfo"))?;
     let total = mem_value(&data, b"MemTotal")? * 1024;
     let mut info = MemInfo {
@@ -225,13 +218,12 @@ fn read_mem_info() -> Option<MemInfo> {
     Some(info)
 }
 
-
 struct PciNames<'a> {
     vendor: Option<&'a [u8]>,
     device: Option<&'a [u8]>,
 }
 
-fn parse_hex_id(s: &[u8]) -> Option<u16> {
+pub(crate) fn parse_hex_id(s: &[u8]) -> Option<u16> {
     let mut v = trim(s);
     if v.starts_with(b"0x") {
         v = &v[2..];
@@ -242,7 +234,7 @@ fn parse_hex_id(s: &[u8]) -> Option<u16> {
     parse_hex_u16(&v[..4])
 }
 
-fn lookup_pci<'a>(ids: &'a [u8], vendor: u16, device: u16) -> PciNames<'a> {
+pub(crate) fn lookup_pci<'a>(ids: &'a [u8], vendor: u16, device: u16) -> PciNames<'a> {
     let mut result = PciNames {
         vendor: None,
         device: None,
@@ -283,7 +275,7 @@ fn lookup_pci<'a>(ids: &'a [u8], vendor: u16, device: u16) -> PciNames<'a> {
     result
 }
 
-fn fallback_vendor(id: u16) -> Option<&'static [u8]> {
+pub(crate) fn fallback_vendor(id: u16) -> Option<&'static [u8]> {
     match id {
         0x10de => Some(b"NVIDIA"),
         0x1002 => Some(b"AMD"),
@@ -303,8 +295,7 @@ const PCI_ID_PATHS: [&str; 3] = [
     "/usr/share/pci.ids",
 ];
 
-
-fn read_gpu_names() -> Option<Vec<u8>> {
+pub(crate) fn read_gpu_names() -> Option<Vec<u8>> {
     let dir = match fs::read_dir("/sys/class/drm") {
         Ok(dir) => dir,
         Err(_) => return None,
@@ -403,8 +394,7 @@ fn read_gpu_names() -> Option<Vec<u8>> {
     Some(join_bytes(&names, b", "))
 }
 
-
-fn read_display() -> Option<Vec<u8>> {
+pub(crate) fn read_display() -> Option<Vec<u8>> {
     let dir = match fs::read_dir("/sys/class/drm") {
         Ok(dir) => dir,
         Err(_) => return None,
@@ -456,8 +446,7 @@ fn read_display() -> Option<Vec<u8>> {
     Some(join_bytes(&parts, b", "))
 }
 
-
-fn count_lines(data: &[u8], prefix: &[u8]) -> u64 {
+pub(crate) fn count_lines(data: &[u8], prefix: &[u8]) -> u64 {
     let mut count = 0;
     for line in data.split(|&b| b == b'\n') {
         if line.starts_with(prefix) {
@@ -467,8 +456,7 @@ fn count_lines(data: &[u8], prefix: &[u8]) -> u64 {
     count
 }
 
-
-fn read_packages() -> Option<Vec<u8>> {
+pub(crate) fn read_packages() -> Option<Vec<u8>> {
     let mut parts: Vec<Vec<u8>> = Vec::new();
 
     if let Some(count) = count_subdirs(Path::new("/var/lib/pacman/local")) {
@@ -503,8 +491,7 @@ fn read_packages() -> Option<Vec<u8>> {
     Some(join_bytes(&parts, b", "))
 }
 
-
-fn read_disk_usage(path: &[u8]) -> Option<DiskUsage> {
+pub(crate) fn read_disk_usage(path: &[u8]) -> Option<DiskUsage> {
     let mut c_path = path.to_vec();
     c_path.push(0);
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
@@ -525,9 +512,8 @@ fn read_disk_usage(path: &[u8]) -> Option<DiskUsage> {
     })
 }
 
-
 /// Filesystem type of a mount point, from /proc/mounts.
-fn read_fs_type(mountpoint: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn read_fs_type(mountpoint: &[u8]) -> Option<Vec<u8>> {
     let data = read_file(Path::new("/proc/mounts"))?;
     for line in data.split(|&b| b == b'\n') {
         let mut fields = line.split(|&b| b == b' ').filter(|f| !f.is_empty());
@@ -541,15 +527,13 @@ fn read_fs_type(mountpoint: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
-
-fn read_dmi(field: &str) -> Option<Vec<u8>> {
+pub(crate) fn read_dmi(field: &str) -> Option<Vec<u8>> {
     read_line_fmt(PathBuf::from(format!(
         "/sys/devices/virtual/dmi/id/{field}"
     )))
 }
 
-
-fn read_init() -> Option<Vec<u8>> {
+pub(crate) fn read_init() -> Option<Vec<u8>> {
     for path in ["/sbin/init", "/usr/sbin/init"] {
         if let Some(target) = read_link(Path::new(path)) {
             let base = basename(&target);
@@ -575,8 +559,7 @@ fn read_init() -> Option<Vec<u8>> {
     None
 }
 
-
-fn read_load() -> Option<Vec<u8>> {
+pub(crate) fn read_load() -> Option<Vec<u8>> {
     let data = read_line(Path::new("/proc/loadavg"))?;
     let tokens = split_tokens(&data, b" \t");
     if tokens.len() < 3 {
@@ -585,8 +568,7 @@ fn read_load() -> Option<Vec<u8>> {
     Some(join_bytes_slices(&tokens[..3], b" "))
 }
 
-
-fn count_processes() -> Option<u64> {
+pub(crate) fn count_processes() -> Option<u64> {
     let dir = fs::read_dir("/proc").ok()?;
     let mut count: u64 = 0;
     for entry in dir {
@@ -606,8 +588,7 @@ fn count_processes() -> Option<u64> {
     Some(count)
 }
 
-
-fn read_timezone() -> Option<Vec<u8>> {
+pub(crate) fn read_timezone() -> Option<Vec<u8>> {
     if let Some(target) = read_link(Path::new("/etc/localtime")) {
         let prefixes: [&[u8]; 3] = [
             b"/usr/share/zoneinfo/",
@@ -622,7 +603,6 @@ fn read_timezone() -> Option<Vec<u8>> {
     }
     read_line(Path::new("/etc/timezone"))
 }
-
 
 #[repr(C)]
 struct SockaddrIn {
@@ -639,26 +619,20 @@ struct IfReq {
     pad: [u8; 8],
 }
 
-fn iface_ipv4(fd: c_int, name: &[u8]) -> Option<[u8; 4]> {
+pub(crate) fn iface_ipv4(fd: c_int, name: &[u8]) -> Option<[u8; 4]> {
     if name.len() >= 16 {
         return None;
     }
     let mut ifr: IfReq = unsafe { std::mem::zeroed() };
     ifr.name[..name.len()].copy_from_slice(name);
-    let rc = unsafe {
-        libc::ioctl(
-            fd,
-            libc::SIOCGIFADDR as c_ulong,
-            &mut ifr as *mut IfReq,
-        )
-    };
+    let rc = unsafe { libc::ioctl(fd, libc::SIOCGIFADDR as c_ulong, &mut ifr as *mut IfReq) };
     if rc != 0 {
         return None;
     }
     Some(ifr.sockaddr.addr.to_ne_bytes())
 }
 
-fn read_network() -> Option<Vec<u8>> {
+pub(crate) fn read_network() -> Option<Vec<u8>> {
     let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0) };
     if fd < 0 {
         return None;
@@ -710,8 +684,7 @@ fn read_network() -> Option<Vec<u8>> {
     result
 }
 
-
-fn read_battery() -> Option<Vec<u8>> {
+pub(crate) fn read_battery() -> Option<Vec<u8>> {
     let dir = fs::read_dir("/sys/class/power_supply").ok()?;
     let mut parts: Vec<Vec<u8>> = Vec::new();
 
@@ -761,8 +734,7 @@ fn read_battery() -> Option<Vec<u8>> {
     Some(join_bytes(&parts, b", "))
 }
 
-
-fn is_cpu_temp_chip(name: &[u8]) -> bool {
+pub(crate) fn is_cpu_temp_chip(name: &[u8]) -> bool {
     let names: [&[u8]; 6] = [
         b"coretemp",
         b"k10temp",
@@ -774,8 +746,7 @@ fn is_cpu_temp_chip(name: &[u8]) -> bool {
     names.iter().any(|candidate| eql(name, candidate))
 }
 
-
-fn read_temperature() -> Option<Vec<u8>> {
+pub(crate) fn read_temperature() -> Option<Vec<u8>> {
     let dir = fs::read_dir("/sys/class/hwmon").ok()?;
 
     let mut preferred: Option<Vec<u8>> = None;
@@ -828,8 +799,7 @@ fn read_temperature() -> Option<Vec<u8>> {
     preferred.or(fallback)
 }
 
-
-fn is_shell(name: &[u8]) -> bool {
+pub(crate) fn is_shell(name: &[u8]) -> bool {
     let shells: [&[u8]; 19] = [
         b"sh", b"bash", b"zsh", b"fish", b"dash", b"ksh", b"mksh", b"tcsh", b"csh", b"nu",
         b"elvish", b"xonsh", b"yash", b"ash", b"sudo", b"doas", b"pkexec", b"init", b"login",
@@ -837,9 +807,8 @@ fn is_shell(name: &[u8]) -> bool {
     shells.iter().any(|shell| eql(name, shell))
 }
 
-
 /// Walk up the process tree looking for the terminal emulator.
-fn detect_terminal() -> Option<Vec<u8>> {
+pub(crate) fn detect_terminal() -> Option<Vec<u8>> {
     if let Some(program) = env_value("TERM_PROGRAM") {
         return Some(program);
     }
@@ -868,27 +837,26 @@ fn detect_terminal() -> Option<Vec<u8>> {
     None
 }
 
-
 // ── Field adapters used by the shared report builder ─────────────────────────
 
-fn read_host() -> Option<Vec<u8>> {
+pub(crate) fn read_host() -> Option<Vec<u8>> {
     let vendor = read_dmi("sys_vendor");
     let product = read_dmi("product_name");
     product.or(vendor)
 }
 
-fn read_board() -> Option<Vec<u8>> {
+pub(crate) fn read_board() -> Option<Vec<u8>> {
     combine_names(
         read_dmi("board_vendor").as_deref(),
         read_dmi("board_name").as_deref(),
     )
 }
 
-fn read_bios() -> Option<Vec<u8>> {
+pub(crate) fn read_bios() -> Option<Vec<u8>> {
     format_bios(read_dmi("bios_version"), read_dmi("bios_date"))
 }
 
-fn read_kernel() -> Option<Vec<u8>> {
+pub(crate) fn read_kernel() -> Option<Vec<u8>> {
     let kernel = read_line(Path::new("/proc/sys/kernel/osrelease"))?;
     let mut full = kernel;
     full.push(b' ');
@@ -896,7 +864,7 @@ fn read_kernel() -> Option<Vec<u8>> {
     Some(full)
 }
 
-fn read_uptime() -> Option<u64> {
+pub(crate) fn read_uptime() -> Option<u64> {
     let uptime = read_line(Path::new("/proc/uptime"))?;
     let whole = match uptime.iter().position(|&b| b == b'.') {
         Some(end) => &uptime[..end],
@@ -905,12 +873,12 @@ fn read_uptime() -> Option<u64> {
     Some(parse_u64(whole).unwrap_or(0))
 }
 
-fn read_shell() -> Option<Vec<u8>> {
+pub(crate) fn read_shell() -> Option<Vec<u8>> {
     let shell = env_value("SHELL")?;
     Some(basename(&shell).to_vec())
 }
 
-fn read_desktop() -> Option<Vec<u8>> {
+pub(crate) fn read_desktop() -> Option<Vec<u8>> {
     let de = env_value("XDG_CURRENT_DESKTOP").or_else(|| env_value("DESKTOP_SESSION"))?;
     let name = match de.iter().rposition(|&b| b == b':') {
         Some(colon) => de[colon + 1..].to_vec(),
@@ -919,7 +887,7 @@ fn read_desktop() -> Option<Vec<u8>> {
     Some(name)
 }
 
-fn read_session() -> Option<Vec<u8>> {
+pub(crate) fn read_session() -> Option<Vec<u8>> {
     let session = env_value("XDG_SESSION_TYPE")?;
     if eql(&session, b"wayland") {
         Some(b"Wayland".to_vec())
@@ -932,23 +900,22 @@ fn read_session() -> Option<Vec<u8>> {
     }
 }
 
-fn read_locale() -> Option<Vec<u8>> {
+pub(crate) fn read_locale() -> Option<Vec<u8>> {
     env_value("LC_ALL").or_else(|| env_value("LANG"))
 }
 
-fn disk_root() -> Vec<u8> {
+pub(crate) fn disk_root() -> Vec<u8> {
     b"/".to_vec()
 }
 
-fn is_raspberry_pi_os(id: &[u8]) -> bool {
+pub(crate) fn is_raspberry_pi_os(id: &[u8]) -> bool {
     eql(id, b"debian") && Path::new("/etc/rpi-issue").exists()
 }
 
-fn user_name() -> Option<Vec<u8>> {
+pub(crate) fn user_name() -> Option<Vec<u8>> {
     env_value("USER").or_else(|| env_value("LOGNAME"))
 }
 
-fn host_name() -> Option<Vec<u8>> {
+pub(crate) fn host_name() -> Option<Vec<u8>> {
     read_line(Path::new("/proc/sys/kernel/hostname"))
 }
-

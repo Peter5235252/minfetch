@@ -72,7 +72,7 @@ extern "C" {
     fn IOPSGetPowerSourceDescription(blob: CfRef, ps: CfRef) -> CfRef;
 }
 
-fn sysctl_bytes(name: &str) -> Option<Vec<u8>> {
+pub(crate) fn sysctl_bytes(name: &str) -> Option<Vec<u8>> {
     let cname = CString::new(name).ok()?;
     let mut len: usize = 0;
     let rc = unsafe {
@@ -104,7 +104,7 @@ fn sysctl_bytes(name: &str) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-fn sysctl_string(name: &str) -> Option<Vec<u8>> {
+pub(crate) fn sysctl_string(name: &str) -> Option<Vec<u8>> {
     let mut data = sysctl_bytes(name)?;
     while data.last() == Some(&0) {
         data.pop();
@@ -112,7 +112,7 @@ fn sysctl_string(name: &str) -> Option<Vec<u8>> {
     Some(data)
 }
 
-fn sysctl_u64(name: &str) -> Option<u64> {
+pub(crate) fn sysctl_u64(name: &str) -> Option<u64> {
     let data = sysctl_bytes(name)?;
     match data.len() {
         8 => {
@@ -129,7 +129,7 @@ fn sysctl_u64(name: &str) -> Option<u64> {
     }
 }
 
-fn read_os_info() -> OsInfo {
+pub(crate) fn read_os_info() -> OsInfo {
     let mut pretty = b"macOS".to_vec();
     if let Some(version) = sysctl_string("kern.osproductversion") {
         if !version.is_empty() {
@@ -144,30 +144,30 @@ fn read_os_info() -> OsInfo {
     }
 }
 
-fn read_host() -> Option<Vec<u8>> {
+pub(crate) fn read_host() -> Option<Vec<u8>> {
     sysctl_string("hw.model")
 }
 
-fn read_board() -> Option<Vec<u8>> {
+pub(crate) fn read_board() -> Option<Vec<u8>> {
     None
 }
 
-fn read_bios() -> Option<Vec<u8>> {
+pub(crate) fn read_bios() -> Option<Vec<u8>> {
     None
 }
 
-fn read_kernel() -> Option<Vec<u8>> {
+pub(crate) fn read_kernel() -> Option<Vec<u8>> {
     let mut release = sysctl_string("kern.osrelease")?;
     release.push(b' ');
     release.extend_from_slice(std::env::consts::ARCH.as_bytes());
     Some(release)
 }
 
-fn read_init() -> Option<Vec<u8>> {
+pub(crate) fn read_init() -> Option<Vec<u8>> {
     Some(b"launchd".to_vec())
 }
 
-fn read_uptime() -> Option<u64> {
+pub(crate) fn read_uptime() -> Option<u64> {
     let data = sysctl_bytes("kern.boottime")?;
     if data.len() < 8 {
         return None;
@@ -185,7 +185,7 @@ fn read_uptime() -> Option<u64> {
     Some((now - boot) as u64)
 }
 
-fn read_load() -> Option<Vec<u8>> {
+pub(crate) fn read_load() -> Option<Vec<u8>> {
     let mut loads = [0f64; 3];
     let rc = unsafe { getloadavg(loads.as_mut_ptr(), 3) };
     if rc < 3 {
@@ -194,7 +194,7 @@ fn read_load() -> Option<Vec<u8>> {
     Some(format!("{:.2} {:.2} {:.2}", loads[0], loads[1], loads[2]).into_bytes())
 }
 
-fn count_processes() -> Option<u64> {
+pub(crate) fn count_processes() -> Option<u64> {
     let bytes = unsafe { proc_listpids(1, 0, std::ptr::null_mut(), 0) };
     if bytes <= 0 {
         return None;
@@ -202,7 +202,7 @@ fn count_processes() -> Option<u64> {
     Some((bytes as u64) / 4)
 }
 
-fn read_packages() -> Option<Vec<u8>> {
+pub(crate) fn read_packages() -> Option<Vec<u8>> {
     let mut parts: Vec<Vec<u8>> = Vec::new();
 
     let mut brew = 0u64;
@@ -231,28 +231,28 @@ fn read_packages() -> Option<Vec<u8>> {
     Some(join_bytes(&parts, b", "))
 }
 
-fn read_shell() -> Option<Vec<u8>> {
+pub(crate) fn read_shell() -> Option<Vec<u8>> {
     let shell = env_value("SHELL")?;
     Some(basename(&shell).to_vec())
 }
 
-fn read_desktop() -> Option<Vec<u8>> {
+pub(crate) fn read_desktop() -> Option<Vec<u8>> {
     Some(b"Aqua".to_vec())
 }
 
-fn read_session() -> Option<Vec<u8>> {
+pub(crate) fn read_session() -> Option<Vec<u8>> {
     Some(b"Quartz".to_vec())
 }
 
-fn detect_terminal() -> Option<Vec<u8>> {
+pub(crate) fn detect_terminal() -> Option<Vec<u8>> {
     env_value("TERM_PROGRAM")
 }
 
-fn read_locale() -> Option<Vec<u8>> {
+pub(crate) fn read_locale() -> Option<Vec<u8>> {
     env_value("LC_ALL").or_else(|| env_value("LANG"))
 }
 
-fn read_timezone() -> Option<Vec<u8>> {
+pub(crate) fn read_timezone() -> Option<Vec<u8>> {
     if let Some(target) = read_link(Path::new("/etc/localtime")) {
         let prefixes: [&[u8]; 4] = [
             b"/usr/share/zoneinfo/",
@@ -269,7 +269,7 @@ fn read_timezone() -> Option<Vec<u8>> {
     env_value("TZ")
 }
 
-fn read_display() -> Option<Vec<u8>> {
+pub(crate) fn read_display() -> Option<Vec<u8>> {
     let id = unsafe { CGMainDisplayID() };
     let width = unsafe { CGDisplayPixelsWide(id) };
     let height = unsafe { CGDisplayPixelsHigh(id) };
@@ -279,9 +279,10 @@ fn read_display() -> Option<Vec<u8>> {
     Some(format!("{width}x{height}").into_bytes())
 }
 
-fn read_cpu_info() -> CpuInfo {
+pub(crate) fn read_cpu_info() -> CpuInfo {
     let mut info = CpuInfo::new();
-    let model = sysctl_string("machdep.cpu.brand_string").unwrap_or_else(|| b"Unknown CPU".to_vec());
+    let model =
+        sysctl_string("machdep.cpu.brand_string").unwrap_or_else(|| b"Unknown CPU".to_vec());
     info.model = clean_cpu_model(model);
     info.threads = sysctl_u64("hw.ncpu").unwrap_or(0);
     info.physical = sysctl_u64("hw.physicalcpu").unwrap_or(info.threads);
@@ -302,7 +303,7 @@ fn read_cpu_info() -> CpuInfo {
     info
 }
 
-fn read_caches() -> Option<Vec<u8>> {
+pub(crate) fn read_caches() -> Option<Vec<u8>> {
     let entries: [(&str, &str); 4] = [
         ("hw.l1dcachesize", "L1d"),
         ("hw.l1icachesize", "L1i"),
@@ -323,7 +324,7 @@ fn read_caches() -> Option<Vec<u8>> {
     Some(join_bytes(&parts, b" \xc2\xb7 "))
 }
 
-fn cf_string_from_str(s: &str) -> Option<CfRef> {
+pub(crate) fn cf_string_from_str(s: &str) -> Option<CfRef> {
     let c = CString::new(s).ok()?;
     let cf = unsafe { CFStringCreateWithCString(std::ptr::null_mut(), c.as_ptr(), CF_UTF8) };
     if cf.is_null() {
@@ -333,7 +334,7 @@ fn cf_string_from_str(s: &str) -> Option<CfRef> {
     }
 }
 
-fn cf_string_bytes(cf: CfRef) -> Option<Vec<u8>> {
+pub(crate) fn cf_string_bytes(cf: CfRef) -> Option<Vec<u8>> {
     if cf.is_null() {
         return None;
     }
@@ -351,7 +352,7 @@ fn cf_string_bytes(cf: CfRef) -> Option<Vec<u8>> {
     }
 }
 
-fn cf_data_bytes(cf: CfRef) -> Option<Vec<u8>> {
+pub(crate) fn cf_data_bytes(cf: CfRef) -> Option<Vec<u8>> {
     if cf.is_null() {
         return None;
     }
@@ -372,7 +373,7 @@ fn cf_data_bytes(cf: CfRef) -> Option<Vec<u8>> {
     }
 }
 
-fn iokit_gpu_models(class_name: &str, require_display_class: bool) -> Vec<Vec<u8>> {
+pub(crate) fn iokit_gpu_models(class_name: &str, require_display_class: bool) -> Vec<Vec<u8>> {
     let mut names: Vec<Vec<u8>> = Vec::new();
     let class = match CString::new(class_name) {
         Ok(c) => c,
@@ -421,7 +422,8 @@ fn iokit_gpu_models(class_name: &str, require_display_class: bool) -> Vec<Vec<u8
                 }
             }
             if is_display {
-                let prop = IORegistryEntryCreateCFProperty(entry, model_key, std::ptr::null_mut(), 0);
+                let prop =
+                    IORegistryEntryCreateCFProperty(entry, model_key, std::ptr::null_mut(), 0);
                 if !prop.is_null() {
                     let tid = CFGetTypeID(prop);
                     let bytes = if tid == CFStringGetTypeID() {
@@ -454,7 +456,7 @@ fn iokit_gpu_models(class_name: &str, require_display_class: bool) -> Vec<Vec<u8
     names
 }
 
-fn read_gpu_names() -> Option<Vec<u8>> {
+pub(crate) fn read_gpu_names() -> Option<Vec<u8>> {
     let mut names = iokit_gpu_models("IOPCIDevice", true);
     if names.is_empty() {
         names = iokit_gpu_models("IOAccelerator", false);
@@ -472,7 +474,7 @@ fn read_gpu_names() -> Option<Vec<u8>> {
     Some(join_bytes(&names, b", "))
 }
 
-fn read_mem_info() -> Option<MemInfo> {
+pub(crate) fn read_mem_info() -> Option<MemInfo> {
     let total = sysctl_u64("hw.memsize")?;
     let page_size = sysctl_u64("hw.pagesize").unwrap_or(4096);
 
@@ -490,7 +492,8 @@ fn read_mem_info() -> Option<MemInfo> {
     };
     let (free, inactive) = if kr == 0 {
         let free = u32::from_ne_bytes([stats.0[0], stats.0[1], stats.0[2], stats.0[3]]) as u64;
-        let inactive = u32::from_ne_bytes([stats.0[8], stats.0[9], stats.0[10], stats.0[11]]) as u64;
+        let inactive =
+            u32::from_ne_bytes([stats.0[8], stats.0[9], stats.0[10], stats.0[11]]) as u64;
         (free, inactive)
     } else {
         (0, 0)
@@ -518,7 +521,7 @@ fn read_mem_info() -> Option<MemInfo> {
     })
 }
 
-fn read_disk_usage(path: &[u8]) -> Option<DiskUsage> {
+pub(crate) fn read_disk_usage(path: &[u8]) -> Option<DiskUsage> {
     let mut c_path = path.to_vec();
     c_path.push(0);
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
@@ -537,7 +540,7 @@ fn read_disk_usage(path: &[u8]) -> Option<DiskUsage> {
     })
 }
 
-fn read_fs_type(path: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn read_fs_type(path: &[u8]) -> Option<Vec<u8>> {
     let mut c_path = path.to_vec();
     c_path.push(0);
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
@@ -558,11 +561,11 @@ fn read_fs_type(path: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn disk_root() -> Vec<u8> {
+pub(crate) fn disk_root() -> Vec<u8> {
     b"/".to_vec()
 }
 
-fn read_network() -> Option<Vec<u8>> {
+pub(crate) fn read_network() -> Option<Vec<u8>> {
     let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
     if unsafe { libc::getifaddrs(&mut ifap) } != 0 {
         return None;
@@ -607,7 +610,7 @@ fn read_network() -> Option<Vec<u8>> {
     Some(join_bytes(&parts, b", "))
 }
 
-fn cf_dict_i32(dict: CfRef, key: &str) -> Option<i32> {
+pub(crate) fn cf_dict_i32(dict: CfRef, key: &str) -> Option<i32> {
     unsafe {
         let cf_key = cf_string_from_str(key)?;
         let value = CFDictionaryGetValue(dict, cf_key);
@@ -631,7 +634,7 @@ fn cf_dict_i32(dict: CfRef, key: &str) -> Option<i32> {
     }
 }
 
-fn cf_dict_bool(dict: CfRef, key: &str) -> Option<bool> {
+pub(crate) fn cf_dict_bool(dict: CfRef, key: &str) -> Option<bool> {
     unsafe {
         let cf_key = cf_string_from_str(key)?;
         let value = CFDictionaryGetValue(dict, cf_key);
@@ -645,7 +648,7 @@ fn cf_dict_bool(dict: CfRef, key: &str) -> Option<bool> {
     }
 }
 
-fn read_battery() -> Option<Vec<u8>> {
+pub(crate) fn read_battery() -> Option<Vec<u8>> {
     unsafe {
         let blob = IOPSCopyPowerSourcesInfo();
         if blob.is_null() {
@@ -705,19 +708,19 @@ fn read_battery() -> Option<Vec<u8>> {
     }
 }
 
-fn read_temperature() -> Option<Vec<u8>> {
+pub(crate) fn read_temperature() -> Option<Vec<u8>> {
     None
 }
 
-fn is_raspberry_pi_os(_id: &[u8]) -> bool {
+pub(crate) fn is_raspberry_pi_os(_id: &[u8]) -> bool {
     false
 }
 
-fn user_name() -> Option<Vec<u8>> {
+pub(crate) fn user_name() -> Option<Vec<u8>> {
     env_value("USER").or_else(|| env_value("LOGNAME"))
 }
 
-fn host_name() -> Option<Vec<u8>> {
+pub(crate) fn host_name() -> Option<Vec<u8>> {
     let mut buf = [0u8; 256];
     let rc = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
     if rc != 0 {

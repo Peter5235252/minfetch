@@ -8,7 +8,7 @@
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub(crate) use unix::{read_stdin, setup_raw_enter, setup_raw_leave, RawMode};
+pub(crate) use unix::{read_stdin, setup_raw_enter, setup_raw_leave};
 
 #[cfg(target_os = "linux")]
 mod linux;

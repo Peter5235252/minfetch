@@ -474,7 +474,7 @@ pub(crate) fn read_packages() -> Option<Vec<u8>> {
     if let Some(home) = env_value("HOME") {
         let mut path = home;
         path.extend_from_slice(b"/.local/share/flatpak/app");
-        let path = PathBuf::from(std::ffi::os_string_from_bytes(path));
+        let path = PathBuf::from(os_string_from_bytes(path));
         if let Some(count) = count_subdirs(&path) {
             flatpak += count;
         }
@@ -818,7 +818,7 @@ pub(crate) fn detect_terminal() -> Option<Vec<u8>> {
         let mut stat_path = b"/proc/".to_vec();
         stat_path.extend_from_slice(&pid);
         stat_path.extend_from_slice(b"/stat");
-        let stat = read_line(&PathBuf::from(std::ffi::os_string_from_bytes(stat_path)))?;
+        let stat = read_line(&PathBuf::from(os_string_from_bytes(stat_path)))?;
         let close = stat.iter().rposition(|&b| b == b')')?;
         let fields = split_tokens(&stat[close + 1..], b" ");
         let _state = fields.first()?;
@@ -827,7 +827,7 @@ pub(crate) fn detect_terminal() -> Option<Vec<u8>> {
         let mut comm_path = b"/proc/".to_vec();
         comm_path.extend_from_slice(ppid);
         comm_path.extend_from_slice(b"/comm");
-        let comm = read_line(&PathBuf::from(std::ffi::os_string_from_bytes(comm_path)))?;
+        let comm = read_line(&PathBuf::from(os_string_from_bytes(comm_path)))?;
         if comm.is_empty() || eql(&comm, b"systemd") || eql(&comm, b"minfetch") || is_shell(&comm) {
             pid = ppid.to_vec();
             continue;

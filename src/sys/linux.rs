@@ -218,7 +218,7 @@ pub(crate) fn read_mem_info() -> Option<MemInfo> {
     Some(info)
 }
 
-struct PciNames<'a> {
+pub(crate) struct PciNames<'a> {
     vendor: Option<&'a [u8]>,
     device: Option<&'a [u8]>,
 }
@@ -605,7 +605,7 @@ pub(crate) fn read_timezone() -> Option<Vec<u8>> {
 }
 
 #[repr(C)]
-struct SockaddrIn {
+pub(crate) struct SockaddrIn {
     family: u16,
     port: u16,
     addr: u32,
@@ -613,7 +613,7 @@ struct SockaddrIn {
 }
 
 #[repr(C)]
-struct IfReq {
+pub(crate) struct IfReq {
     name: [u8; 16],
     sockaddr: SockaddrIn,
     pad: [u8; 8],

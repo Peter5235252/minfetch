@@ -108,7 +108,7 @@ extern "system" {
 }
 
 #[repr(C)]
-struct SystemPowerStatus {
+pub(crate) struct SystemPowerStatus {
     ac_line_status: u8,
     battery_flag: u8,
     battery_life_percent: u8,
@@ -118,7 +118,7 @@ struct SystemPowerStatus {
 }
 
 #[repr(C)]
-struct MemoryStatusEx {
+pub(crate) struct MemoryStatusEx {
     length: u32,
     memory_load: u32,
     total_phys: u64,
@@ -132,7 +132,7 @@ struct MemoryStatusEx {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct CacheDescriptor {
+pub(crate) struct CacheDescriptor {
     level: u8,
     associativity: u8,
     line_size: u16,
@@ -149,14 +149,14 @@ union LogicalProcessorUnion {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct LogicalProcessorInformation {
+pub(crate) struct LogicalProcessorInformation {
     processor_mask: usize,
     relationship: u32,
     union: LogicalProcessorUnion,
 }
 
 #[repr(C)]
-struct OsVersionInfoW {
+pub(crate) struct OsVersionInfoW {
     size: u32,
     major: u32,
     minor: u32,
@@ -167,7 +167,7 @@ struct OsVersionInfoW {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct SystemTimeW {
+pub(crate) struct SystemTimeW {
     year: u16,
     month: u16,
     day_of_week: u16,
@@ -179,7 +179,7 @@ struct SystemTimeW {
 }
 
 #[repr(C)]
-struct DynamicTimeZoneInformation {
+pub(crate) struct DynamicTimeZoneInformation {
     bias: i32,
     standard_name: [u16; 32],
     standard_date: SystemTimeW,
@@ -192,13 +192,13 @@ struct DynamicTimeZoneInformation {
 }
 
 #[repr(C)]
-struct IpAddrString {
+pub(crate) struct IpAddrString {
     next: *mut IpAddrString,
     ip_address: [c_char; 16],
 }
 
 #[repr(C)]
-struct IpAdapterInfo {
+pub(crate) struct IpAdapterInfo {
     next: *mut IpAdapterInfo,
     combo_index: u32,
     adapter_name: [c_char; 260],

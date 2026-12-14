@@ -1334,10 +1334,7 @@ fn toggle_setup(config: &mut Config, cursor: usize) {
 /// Interactive setup. Returns the chosen config when the user saves, or None
 /// when they cancel. The file is written only on save.
 fn run_setup(path: &Path, initial: Config, first_run: bool) -> Option<Config> {
-    let raw_mode = match sys::setup_raw_enter() {
-        Some(mode) => mode,
-        None => return None,
-    };
+    let raw_mode = sys::setup_raw_enter()?;
 
     let stdout = io::stdout();
     let mut out = io::BufWriter::new(stdout.lock());

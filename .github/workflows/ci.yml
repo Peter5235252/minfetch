@@ -44,9 +44,12 @@ jobs:
           set -eu
           BIN=./target/release/minfetch
           $BIN --version
-          $BIN --help | head -n 3
-          $BIN --list-logos | wc -l
-          $BIN --test-logos --no-color | head -n 5
+          $BIN --help > help.txt
+          head -n 3 help.txt
+          $BIN --list-logos > logos.txt
+          test "$(wc -l < logos.txt)" -eq 44
+          $BIN --test-logos --no-color > testlogos.txt
+          head -n 5 testlogos.txt
           out=$($BIN --no-color)
           echo "$out"
           echo "$out" | grep -q 'OS'
@@ -68,9 +71,12 @@ jobs:
           set -eu
           BIN=./target/release/minfetch.exe
           $BIN --version
-          $BIN --help | head -n 3
-          $BIN --list-logos | wc -l
-          $BIN --test-logos --no-color | head -n 5
+          $BIN --help > help.txt
+          head -n 3 help.txt
+          $BIN --list-logos > logos.txt
+          test "$(wc -l < logos.txt)" -eq 44
+          $BIN --test-logos --no-color > testlogos.txt
+          head -n 5 testlogos.txt
           out=$($BIN --no-color)
           echo "$out"
           echo "$out" | grep -q 'OS'

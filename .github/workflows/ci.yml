@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Format check
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        if: runner.os == 'Linux'
+        run: cargo clippy --release --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Build release
+        run: cargo build --release --locked
+
+      - name: Smoke test (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          BIN=./target/release/minfetch
+          $BIN --version
+          $BIN --help | head -n 3
+          $BIN --list-logos | wc -l
+          $BIN --test-logos --no-color | head -n 5
+          out=$($BIN --no-color)
+          echo "$out"
+          echo "$out" | grep -q 'OS'
+          echo "$out" | grep -q 'Kernel'
+          echo "$out" | grep -q 'CPU'
+          echo "$out" | grep -q 'Memory'
+          echo "$out" | grep -q 'Disk'
+          $BIN --logo arch --no-color >/dev/null
+          $BIN --debug --no-color >/dev/null
+          if $BIN --setup </dev/null >/dev/null 2>&1; then
+            echo "setup should fail without a TTY"
+            exit 1
+          fi
+
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          BIN=./target/release/minfetch.exe
+          $BIN --version
+          $BIN --help | head -n 3
+          $BIN --list-logos | wc -l
+          $BIN --test-logos --no-color | head -n 5
+          out=$($BIN --no-color)
+          echo "$out"
+          echo "$out" | grep -q 'OS'
+          echo "$out" | grep -q 'Kernel'
+          echo "$out" | grep -q 'CPU'
+          echo "$out" | grep -q 'Memory'
+          echo "$out" | grep -q 'Disk'
+          $BIN --logo arch --no-color >/dev/null
+          $BIN --debug --no-color >/dev/null
+          if $BIN --setup </dev/null >/dev/null 2>&1; then
+            echo "setup should fail without a TTY"
+            exit 1
+          fi
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: minfetch-${{ matrix.os }}
+          path: |
+            target/release/minfetch
+            target/release/minfetch.exe
+          if-no-files-found: ignore

@@ -31,9 +31,9 @@ logos, and there is no realistic way one person can draw them for every distro.
    LogoEntry { id: "mydistro", name: "My Distro", art: logos::mydistro },
    ```
 
-   The ID is the `ID=` field from `/etc/os-release` (check it with
-   `grep ^ID= /etc/os-release`). No other detection is needed. The table is
-   also what `--list-logos` prints.
+   The ID is the `ID=` field from `/etc/os-release` on Linux (check it with
+   `grep ^ID= /etc/os-release`), or `macos` / `windows` on those platforms.
+   No other detection is needed. The table is also what `--list-logos` prints.
    If the distro also appears under another ID (`manjaro-arm`) or a common
    short name (`alma`), add it to `LOGO_ALIASES` in `src/main.rs` as well.
 

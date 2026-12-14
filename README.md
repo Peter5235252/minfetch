@@ -182,9 +182,8 @@ with IPv4 addresses, battery, and CPU temperature.
 
 Every line is optional: if a value cannot be read, the line is omitted.
 The table below lists the Linux sources; the macOS and Windows backends fill
-the same fields from their native APIs (sysctl, IOKit, CoreGraphics, libproc,
-Win32, the registry, WMI-adjacent APIs such as `GetAdaptersInfo` and
-`GetSystemPowerStatus`). Platform-specific fields that have no equivalent are
+the same fields from native APIs (sysctl, libproc, CoreGraphics, IOKit, Win32
+and the registry). Platform-specific fields that have no equivalent are
 omitted: for example `Init` and `Temp` on Windows, and `Temp` on macOS.
 
 | Line       | Source (Linux)                                                |
